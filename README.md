@@ -114,3 +114,7 @@ landing/
 | Before | After |
 |---|---|
 | ![Before](app.png) | ![After](app2.png) |
+
+---
+
+Setup instructions are in the latest release. 
