@@ -117,4 +117,6 @@ landing/
 
 ---
 
-Setup instructions are in the latest release. 
+## Setup Instructions: 
+
+Go to the [latest release](https://github.com/jameshou28/long-exposures/releases/) and follow the instructions there.  
