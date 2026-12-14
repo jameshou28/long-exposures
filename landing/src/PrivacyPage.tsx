@@ -15,15 +15,15 @@ const LAST_UPDATED = "June 25, 2026";
 const SECTIONS: { heading: string; body: string }[] = [
   {
     heading: "No data collected",
-    body: "Long Exposures does not collect, store, transmit, or share any personal data. There are no accounts, no analytics, and no third-party tracking.",
+    body: "Lapse doesn't collect or share any personal data. There are no accounts, no analytics and no tracking.",
   },
   {
     heading: "Everything stays on your device",
-    body: "All photo and video processing happens entirely on your device. The app accesses your photo library and camera only to import or capture the clips you choose to edit, and only while you are using those features. Nothing you import, capture, or create is uploaded to any server.",
+    body: "All the processing happens on your phone. The app opens your photo library or camera only when you import or record a clip, and nothing you make is uploaded anywhere.",
   },
   {
     heading: "Where your images live",
-    body: "Images you save are written to your own device — to your Photos library (with your permission) and to the app's private library, which is removed if you delete the app.",
+    body: "Saved images go to your Photos library (if you allow it) and to the app's own library on your phone. Deleting the app deletes that library.",
   },
 ];
 
@@ -34,7 +34,7 @@ export function PrivacyPage() {
         <div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-4 sm:px-8">
           <a href="/" className="flex items-center gap-2.5">
             <ApertureMark className="h-6 w-6 text-signal" />
-            <span className="font-display text-xl font-extrabold leading-none text-ink">Long Exposures</span>
+            <span className="font-display text-xl font-extrabold leading-none text-ink">Lapse</span>
           </a>
           <a
             href="/"
@@ -49,14 +49,11 @@ export function PrivacyPage() {
       </header>
 
       <main className="mx-auto max-w-3xl px-5 py-20 sm:px-8 sm:py-28">
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-signal-soft">
-          Privacy Policy
-        </span>
-        <h1 className="mt-5 font-display text-[clamp(2.5rem,7vw,4rem)] font-extrabold leading-[0.95] text-ink">
+        <h1 className="font-display text-[clamp(2.5rem,7vw,4rem)] font-extrabold leading-[0.95] text-ink">
           Your photos never leave your phone.
         </h1>
-        <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3">
-          Last updated · {LAST_UPDATED}
+        <p className="mt-4 text-[13px] text-ink-3">
+          Privacy policy, last updated {LAST_UPDATED}
         </p>
 
         <div className="mt-14 flex flex-col divide-y divide-line border-y border-line">
@@ -71,7 +68,7 @@ export function PrivacyPage() {
         </div>
 
         <div className="mt-12 flex flex-col gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-3">Questions</span>
+          <span className="text-[15px] text-ink-2">Questions? Email me.</span>
           <a
             href="mailto:james.william.hou@gmail.com"
             className="w-max font-display text-xl font-bold text-signal-soft transition-colors duration-300 hover:text-signal"
@@ -83,11 +80,9 @@ export function PrivacyPage() {
 
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-8 sm:px-8">
-          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink-3">
-            Photo &amp; Video · iPhone · iOS 17+
-          </span>
+          <span className="text-[13px] text-ink-3">For iPhone, iOS 17 and up</span>
           <a href="/" className="text-[13px] text-ink-2 transition-colors duration-300 hover:text-ink">
-            Long Exposures
+            Lapse
           </a>
         </div>
       </footer>

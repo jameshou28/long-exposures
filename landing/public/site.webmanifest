@@ -1,6 +1,6 @@
 {
-  "name": "Long Exposures",
-  "short_name": "Long Exposures",
+  "name": "Lapse",
+  "short_name": "Lapse",
   "description": "Turn a Live Photo or video into a long exposure. You pick the frames.",
   "start_url": "/",
   "display": "standalone",

@@ -27,16 +27,6 @@ function Mono({ children, className = "", style }: { children: ReactNode; classN
   return <span className={`font-mono text-[10px] uppercase tracking-[0.14em] ${className}`} style={style}>{children}</span>;
 }
 
-function SectionLabel({ index, name }: { index: string; name: string }) {
-  return (
-    <div className="flex items-center gap-3 text-ink-3">
-      <Mono className="tabular-nums text-signal-soft">{index}</Mono>
-      <span className="h-px w-8 bg-line-bright" />
-      <Mono>{name}</Mono>
-    </div>
-  );
-}
-
 function Nav() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -63,7 +53,7 @@ function Nav() {
           <a href="#top" className="flex items-center gap-2.5">
             <ApertureMark className="h-6 w-6 text-signal" />
             <span className="font-display text-xl font-extrabold leading-none text-ink">
-              Long Exposures
+              Lapse
             </span>
           </a>
 
@@ -90,7 +80,6 @@ function Nav() {
       >
         <a href="#get" onClick={() => setOpen(false)} className="inline-flex w-max items-center gap-2 bg-signal px-5 py-3 text-sm font-semibold text-base">
           Get the app
-          <Glyph d="M7 17 L17 7 M9 7 H17 V15" className="h-4 w-4" />
         </a>
       </div>
     </>
@@ -184,9 +173,8 @@ function BeforeAfterSlider({
       </div>
 
       <p className="border-t border-line px-4 py-3 text-[13px] text-ink-2 sm:px-5">
-        Drag the divider. Left: frames blended raw — handheld shake smears the whole scene.
-        Right: <span className="text-ink">Align frames</span> on — the static background snaps
-        sharp while the lights keep their trails.
+        <span className="block">Left: frames blended as shot. Hand shake smears the whole scene.</span>
+        <span className="block">Right: Align frames on. The street is sharp and the car lights still trail.</span>
       </p>
     </div>
   );
@@ -198,7 +186,7 @@ function HeroResult({
   frames,
   exposure,
 }: {
-  src?: string;
+  src: string;
   alt: string;
   frames: number;
   exposure: string;
@@ -206,11 +194,7 @@ function HeroResult({
   return (
     <figure className="group relative overflow-hidden border border-line bg-panel-2">
       <figcaption className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5 sm:px-5">
-        <span className="flex items-center gap-2">
-          <Glyph d="M4 7 a2 2 0 0 1 2 -2 h8 a2 2 0 0 1 2 2 v10 a2 2 0 0 1 -2 2 H6 a2 2 0 0 1 -2 -2 Z M18 9 L21 7 V17 L18 15" className="h-4 w-4 text-ink-3" />
-          <Mono className="text-ink-3">Live Photo</Mono>
-        </span>
-        <Glyph d="M5 12 H17 M17 12 L13 8 M17 12 L13 16" className="h-4 w-7 text-signal/70" />
+        <Mono className="text-ink-3">From one Live Photo</Mono>
         <span className="flex items-baseline gap-1.5">
           <span className="font-mono text-base font-medium tabular-nums text-signal-soft">{frames}</span>
           <Mono className="text-ink-3">frames blended</Mono>
@@ -218,22 +202,12 @@ function HeroResult({
       </figcaption>
 
       <div className="relative" style={{ aspectRatio: "3 / 4" }}>
-        {src ? (
-          <img
-            src={src}
-            alt={alt}
-            className="h-full w-full object-cover transition-transform duration-[1400ms] group-hover:scale-[1.03]"
-            style={{ transitionTimingFunction: EASE }}
-          />
-        ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-base text-ink-3">
-            <div className="absolute inset-0 ticks opacity-25" />
-            <div className="pointer-events-none absolute inset-3 border border-dashed border-line-bright" />
-            <Glyph d="M4 8 L7 8 L8.5 5.5 L15.5 5.5 L17 8 L20 8 V18 H4 Z M12 12.5 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0" className="relative h-8 w-8" />
-            <Mono className="relative">Finished exposure</Mono>
-            <span className="relative max-w-[22ch] text-center text-[12px] leading-snug text-ink-3">{alt}</span>
-          </div>
-        )}
+                  <img
+          src={src}
+          alt={alt}
+          className="h-full w-full object-cover transition-transform duration-[1400ms] group-hover:scale-[1.03]"
+          style={{ transitionTimingFunction: EASE }}
+        />
 
         <span className="pointer-events-none absolute bottom-3 right-3 bg-base/70 px-2 py-1 backdrop-blur-sm">
           <Mono className="tabular-nums text-ink-2">{exposure}</Mono>
@@ -249,20 +223,20 @@ const MODES = [
   {
     id: "average",
     name: "Average",
-    use: "Silky motion blur",
-    body: "Every selected frame averaged in linear light. Flowing water turns to mist, clouds streak, a crowd fades out.",
+    use: "Motion blur",
+    body: "Averages the frames together. Moving water goes misty, clouds smear across the sky, and people walking through mostly disappear.",
   },
   {
     id: "lighten",
     name: "Lighten",
     use: "Light trails",
-    body: "Keeps the brightest pixel across frames. Headlights become ribbons, sparklers draw, stars arc into trails.",
+    body: "Keeps the brightest value for each pixel. Headlights turn into long ribbons and stars draw arcs.",
   },
   {
     id: "darken",
     name: "Darken",
-    use: "Subtract motion",
-    body: "Keeps the darkest pixel. Strip moving people out of a bright plaza, or carve shadow back into an overlit scene.",
+    use: "Removes bright movers",
+    body: "Keeps the darkest value. Handy for pulling people out of a sunny plaza, or getting some shadow back in a scene that's too bright.",
   },
 ];
 
@@ -271,10 +245,6 @@ function ModeSwitch() {
 
   return (
     <div className="overflow-hidden border border-line bg-panel">
-      <div className="border-b border-line px-7 py-5 sm:px-10">
-        <Mono className="text-ink-3">Blend mode</Mono>
-      </div>
-
       <div className="grid gap-px bg-line lg:grid-cols-3">
         {MODES.map((m, i) => {
           const on = i === active;
@@ -314,11 +284,235 @@ function ModeSwitch() {
 
 // page
 
-const PIPELINE = [
-  { d: "M4 12 H20 M20 12 L15 7 M20 12 L15 17", label: "Import a Live Photo or video, or shoot a new clip in the app." },
-  { d: "M4 7 H20 M4 12 H20 M4 17 H20 M9 4 V20 M15 4 V20", label: "Drag the two handles to trim to the frames you want." },
-  { d: "M5 19 V9 M12 19 V5 M19 19 V13 M3 19 H21", label: "Pick a blend mode and watch the composite update live." },
-  { d: "M12 4 V14 M12 14 L8 10 M12 14 L16 10 M5 18 H19", label: "Export full resolution to Photos. Nothing leaves your phone." },
+// 45 evenly spaced frames of a ~3s Live Photo, pre-aligned offline (the web can't run the app's
+// registration), packed into one 9x5 sprite so it's a single request.
+const SPRITE = "/frames/sprite.jpg";
+const COLS = 9;
+const ROWS = 5;
+const N = 45;
+const FW = 360;
+const FH = 480;
+const THUMBS = 15; // strip shows every 3rd frame; handles still step through all N
+type BlendMode = "average" | "lighten" | "darken";
+const BLEND_MODES: { id: BlendMode; name: string }[] = [
+  { id: "darken", name: "Darken" },
+  { id: "average", name: "Average" },
+  { id: "lighten", name: "Lighten" },
+];
+
+const TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const TO_SRGB = Uint8ClampedArray.from({ length: 4096 }, (_, i) => {
+  const l = i / 4095;
+  return Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
+});
+
+// Same math as the app's Metal kernels: average in linear light; min/max are order-preserving so bytes are fine.
+// ponytail: plain JS over all pixels, ~0.1-0.2s for the full 45-frame average on a laptop. If drags feel laggy
+// on phones, blend at half resolution while dragging or move this to a WebGL shader.
+function blend(frames: Uint8ClampedArray[], lo: number, hi: number, mode: BlendMode, out: Uint8ClampedArray) {
+  const len = out.length;
+  if (mode === "average") {
+    const acc = new Float32Array(len);
+    for (let f = lo; f <= hi; f++) {
+      const d = frames[f];
+      for (let i = 0; i < len; i++) acc[i] += TO_LINEAR[d[i]];
+    }
+    const k = 4095 / (hi - lo + 1);
+    for (let i = 0; i < len; i += 4) {
+      out[i] = TO_SRGB[(acc[i] * k) | 0];
+      out[i + 1] = TO_SRGB[(acc[i + 1] * k) | 0];
+      out[i + 2] = TO_SRGB[(acc[i + 2] * k) | 0];
+      out[i + 3] = 255;
+    }
+    return;
+  }
+  out.set(frames[lo]);
+  const pick = mode === "lighten" ? Math.max : Math.min;
+  for (let f = lo + 1; f <= hi; f++) {
+    const d = frames[f];
+    for (let i = 0; i < len; i++) out[i] = pick(out[i], d[i]);
+  }
+}
+
+function useFrames() {
+  const [frames, setFrames] = useState<Uint8ClampedArray[] | null>(null);
+  useEffect(() => {
+    const img = new Image();
+    img.src = SPRITE;
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = FW;
+      c.height = FH;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      const out: Uint8ClampedArray[] = [];
+      for (let i = 0; i < N; i++) {
+        ctx.drawImage(img, (i % COLS) * FW, Math.floor(i / COLS) * FH, FW, FH, 0, 0, FW, FH);
+        out.push(ctx.getImageData(0, 0, FW, FH).data);
+      }
+      setFrames(out);
+    };
+  }, []);
+  return frames;
+}
+
+function FramePicker({ children }: { children: ReactNode }) {
+  const frames = useFrames();
+  const [range, setRange] = useState<[number, number]>([6, 38]);
+  const [mode, setMode] = useState<BlendMode>("average");
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const dragging = useRef<0 | 1 | null>(null);
+
+  useEffect(() => {
+    if (!frames || !canvas.current) return;
+    const ctx = canvas.current.getContext("2d");
+    if (!ctx) return;
+    // rAF coalesces a burst of drag events into one blend per frame.
+    const id = requestAnimationFrame(() => {
+      const img = ctx.createImageData(FW, FH);
+      blend(frames, range[0], range[1], mode, img.data);
+      ctx.putImageData(img, 0, 0);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [frames, range, mode]);
+
+  const frameAt = (clientX: number) => {
+    const r = strip.current?.getBoundingClientRect();
+    if (!r) return 0;
+    return Math.max(0, Math.min(N - 1, Math.floor(((clientX - r.left) / r.width) * N)));
+  };
+  const moveHandle = (h: 0 | 1, f: number) =>
+    setRange(([lo, hi]) => (h === 0 ? [Math.min(f, hi), hi] : [lo, Math.max(f, lo)]));
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const f = frameAt(e.clientX);
+    const h = Math.abs(f - range[0]) <= Math.abs(f - range[1]) ? 0 : 1;
+    dragging.current = h;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    moveHandle(h, f);
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (dragging.current !== null) moveHandle(dragging.current, frameAt(e.clientX));
+  };
+  const onKey = (h: 0 | 1) => (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    setRange((r) => {
+      const f = Math.max(0, Math.min(N - 1, r[h] + step));
+      return h === 0 ? [Math.min(f, r[1]), r[1]] : [r[0], Math.max(f, r[0])];
+    });
+  };
+
+  const left = `${(range[0] / N) * 100}%`;
+  const right = `${((N - 1 - range[1]) / N) * 100}%`;
+  const count = range[1] - range[0] + 1;
+
+  return (
+    <div className="grid gap-10 lg:grid-cols-[1fr_minmax(0,420px)] lg:gap-x-16 lg:gap-y-10">
+      <div className="lg:col-start-1 lg:row-start-1">{children}</div>
+      <figure className="lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center">
+        <div className="relative overflow-hidden border border-line bg-black" style={{ aspectRatio: "3 / 4" }}>
+          <canvas
+            ref={canvas}
+            width={FW}
+            height={FH}
+            className="h-full w-full"
+            role="img"
+            aria-label={`Long exposure of a busy street with scooters, blended from ${count} frames in ${mode} mode`}
+          />
+          {!frames && <div className="absolute inset-0 grid place-items-center text-[13px] text-ink-3">Loading frames</div>}
+        </div>
+        <figcaption className="mt-3 flex justify-between text-[13px] text-ink-3">
+          <span>{count} frames blended</span>
+          <span>~{(count * 2 / 30).toFixed(1)}s of motion</span>
+        </figcaption>
+      </figure>
+      <div className="lg:col-start-1 lg:row-start-2">
+        <div className="mb-5 inline-flex border border-line bg-panel" role="radiogroup" aria-label="Blend mode">
+          {BLEND_MODES.map((m) => {
+            const on = m.id === mode;
+            return (
+              <button
+                key={m.id}
+                role="radio"
+                aria-checked={on}
+                onClick={() => setMode(m.id)}
+                className="px-4 py-2 text-[14px] font-medium transition-colors duration-300"
+                style={{
+                  transitionTimingFunction: EASE,
+                  backgroundColor: on ? "var(--color-signal)" : "transparent",
+                  color: on ? "#fff" : "var(--color-ink-2)",
+                }}
+              >
+                {m.name}
+              </button>
+            );
+          })}
+        </div>
+        <div className="border border-line bg-black p-3 sm:p-4">
+          <div
+            ref={strip}
+            className="relative cursor-ew-resize touch-none select-none"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={() => (dragging.current = null)}
+            onPointerCancel={() => (dragging.current = null)}
+          >
+            <div className="flex">
+              {Array.from({ length: THUMBS }, (_, t) => t * (N / THUMBS)).map((i) => (
+                <div
+                  key={i}
+                  className="min-w-0 flex-1"
+                  style={{
+                    aspectRatio: "3 / 4",
+                    backgroundImage: `url(${SPRITE})`,
+                    backgroundSize: `${COLS * 100}% ${ROWS * 100}%`,
+                    backgroundPosition: `${((i % COLS) / (COLS - 1)) * 100}% ${(Math.floor(i / COLS) / (ROWS - 1)) * 100}%`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="pointer-events-none absolute inset-y-0 left-0 bg-black/70" style={{ width: left }} />
+            <div className="pointer-events-none absolute inset-y-0 right-0 bg-black/70" style={{ width: right }} />
+            <div className="pointer-events-none absolute -inset-y-1.5 rounded border-2 border-signal" style={{ left, right }}>
+              {([0, 1] as const).map((h) => (
+                <span
+                  key={h}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label={h === 0 ? "First frame" : "Last frame"}
+                  aria-valuemin={1}
+                  aria-valuemax={N}
+                  aria-valuenow={range[h] + 1}
+                  onKeyDown={onKey(h)}
+                  className={`pointer-events-auto absolute top-1/2 h-3/5 w-3 -translate-y-1/2 rounded-sm bg-signal outline-none focus-visible:ring-2 focus-visible:ring-ink ${h === 0 ? "-left-[8px]" : "-right-[8px]"}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="mt-3 flex justify-between text-[13px] text-ink-3">
+          <span>
+            Frames {range[0] + 1} to {range[1] + 1} of {N}
+          </span>
+          <span>Drag either end</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const CONTROLS = [
+  { name: "Align", body: "Lines every frame up with the middle one, so a handheld shot keeps a sharp background while cars and people still blur." },
+  { name: "Smooth motion", body: "Fills the gaps between frames so a fast subject turns into one trail instead of a row of copies." },
+  { name: "Match exposure", body: "Evens out the brightness changes between frames so the blend doesn't pulse." },
+  { name: "Hold to compare", body: "Press and hold the preview to see one plain frame. Let go to see the exposure again." },
+  { name: "Time-lapse video", body: "Exports a short video of the exposure building up one frame at a time." },
 ];
 
 export function LandingPage() {
@@ -330,8 +524,7 @@ export function LandingPage() {
         <section className="mx-auto max-w-7xl px-5 pt-28 sm:px-8 sm:pt-32 md:pt-40">
           <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
             <div className="lg:col-span-7">
-              <SectionLabel index="①" name="A darkroom in your pocket" />
-              <div className="mt-6">
+              <div>
                 <h1 className="font-display text-[clamp(3rem,9vw,5.75rem)] font-extrabold leading-[0.92] text-ink">
                   The long exposure
                   <br />
@@ -342,16 +535,13 @@ export function LandingPage() {
               </div>
               <div className="mt-7">
                 <p className="prose-pretty text-[17px] leading-relaxed text-ink-2">
-                  Feed it a clip you already shot. Long Exposures blends the frames you pick into
-                  one photograph, right on your phone: tripod-grade water, light trails, motion blur.
+                  Pick a Live Photo or video you already shot, choose which frames to keep, and
+                  Lapse blends them into a single photo. Water goes soft and car lights
+                  stretch into streaks. You don't need a tripod.
                 </p>
               </div>
-              <div className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-4">
+              <div className="mt-9">
                 <AppStoreBadge />
-                <div className="flex items-center gap-2 text-[13px] text-ink-2">
-                  <span className="h-1.5 w-1.5 rounded-full bg-signal" />
-                  100% on device · no account · nothing uploaded
-                </div>
               </div>
             </div>
 
@@ -368,119 +558,57 @@ export function LandingPage() {
         </section>
 
         <section id="frames" className="mx-auto max-w-7xl px-5 py-28 sm:px-8 md:py-36">
-          <div className="grid gap-12 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <SectionLabel index="②" name="You pick the frames" />
-              <h2 className="mt-6 font-display text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[0.98] text-ink">
-                Apple's version picks the moment. This one, you control.
-              </h2>
-              <p className="prose-pretty mt-6 text-[16px] leading-relaxed text-ink-2">
-                The built-in Long Exposure gives you one result and no way to change it.
-                This is the manual version: a frame-by-frame timeline with two handles. Trim to
-                the exact range, pick a blend mode, and watch the preview update as you drag.
-              </p>
-            </div>
-
-            <div className="lg:col-span-7">
-              <ol className="grid gap-px border border-line bg-line sm:grid-cols-2">
-                {PIPELINE.map((step, i) => (
-                  <li key={i} className="flex h-full list-none flex-col gap-4 bg-panel p-6 sm:p-7">
-                    <div className="flex items-center justify-between">
-                      <Glyph d={step.d} className="h-6 w-6 text-signal-soft" />
-                      <span className="font-mono text-sm tabular-nums text-ink-3">0{i + 1}</span>
-                    </div>
-                    <p className="text-[15px] leading-relaxed text-ink-2">{step.label}</p>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          </div>
+          <FramePicker>
+            <h2 className="max-w-[18ch] font-display text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[0.98] text-ink">
+              Photos gives you one take. Here you pick the frames.
+            </h2>
+            <p className="prose-pretty mt-6 text-[18px] leading-relaxed text-ink-2">
+            <strong className="font-semibold text-ink">Open</strong> a Live Photo or video,{" "}
+            <strong className="font-semibold text-ink">drag the two handles</strong> to the frames you want,{" "}
+            <strong className="font-semibold text-ink">pick a blend mode</strong> and watch the preview change, then{" "}
+            <strong className="font-semibold text-ink">save</strong> it at full resolution.
+          </p>
+          </FramePicker>
         </section>
 
         <section id="control" className="mx-auto max-w-7xl px-5 py-28 sm:px-8 md:py-36">
-          <div className="mb-12 max-w-3xl">
-            <SectionLabel index="③" name="The controls" />
-            <h2 className="mt-6 font-display text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[0.98] text-ink">
-              What a real long exposure needs.
-            </h2>
-          </div>
-
-          <div className="grid items-stretch gap-px border border-line bg-line lg:grid-cols-[1fr_minmax(0,0.85fr)]">
-            <div className="flex flex-col justify-center gap-5 bg-panel p-7 sm:p-10">
-              <Glyph d="M4 4 H14 V14 H4 Z M10 10 H20 V20 H10 Z" className="h-7 w-7 text-signal-soft" />
-              <h3 className="font-display text-[clamp(1.75rem,4vw,2.75rem)] font-bold leading-tight text-ink">
-                Align handheld shots without a tripod.
-              </h3>
-              <p className="prose-pretty text-[15px] leading-relaxed text-ink-2">
-                On-device registration locks the static background sharp while your moving subject
-                keeps its blur. Drag the divider below to compare: same frames, Align off on the
-                left, on the right.
-              </p>
-            </div>
-            <div className="bg-panel p-3 sm:p-4">
-              <BeforeAfterSlider
-                before="/screenshots/align-off.png"
-                after="/screenshots/align-on.png"
-                beforeAlt="Long Exposures editor with Align frames off — the blended night street is a smeared, doubled blur from handheld shake"
-                afterAlt="Long Exposures editor with Align frames on — the same night street is sharp, with clean light trails from the cars"
-                beforeLabel="Align off"
-                afterLabel="Align on"
-              />
+          <div className="grid items-center gap-12 lg:grid-cols-[minmax(0,0.8fr)_1fr] lg:gap-16">
+            <BeforeAfterSlider
+              before="/screenshots/align-off.png"
+              after="/screenshots/align-on.png"
+              beforeAlt="Lapse editor with Align frames off. The blended night street is smeared and doubled from hand shake."
+              afterAlt="Lapse editor with Align frames on. The same night street is sharp, with clean light trails from the cars."
+              beforeLabel="Align off"
+              afterLabel="Align on"
+            />
+            <div>
+              <h2 className="mb-8 font-display text-[clamp(2.25rem,5vw,3.5rem)] font-bold leading-[0.98] text-ink">
+                The controls
+              </h2>
+              <dl className="border-t border-line">
+                {CONTROLS.map((c) => (
+                  <div key={c.name} className="grid gap-2 border-b border-line py-5 sm:grid-cols-[170px_1fr] sm:gap-6">
+                    <dt className="font-display text-2xl font-bold leading-tight text-ink">{c.name}</dt>
+                    <dd className="m-0 text-[15px] leading-relaxed text-ink-2">{c.body}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           </div>
 
-          <div className="[&>div]:border-t-0">
+          <div className="mt-20">
             <ModeSwitch />
           </div>
 
-          <div className="mt-px grid gap-px border border-t-0 border-line bg-line lg:grid-cols-4">
-            {[
-              { name: "Smooth motion", icon: "M4 16 C8 16 8 8 12 8 C16 8 16 16 20 16 M4 12 C8 12 8 6 12 6 M12 18 C16 18 16 12 20 12", body: "Optical flow fills the gaps between frames, so fast subjects blur into one continuous trail instead of leaving separate ghost frames." },
-              { name: "Match exposure", icon: "M12 7 a5 5 0 1 0 0 10 a5 5 0 1 0 0 -10 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22", body: "Evens out the brightness flicker the camera bakes in between frames, so the blend stays clean instead of pulsing." },
-              { name: "Hold to compare", icon: "M12 4 V20 M4 6 H10 V18 H4 Z M14 6 H20 V18 H14 Z", body: "Press the preview to flip to a single sharp frame and see what the exposure added." },
-              { name: "Time-lapse video", icon: "M4 5 H20 V19 H4 Z M10 9.5 L15 12 L10 14.5 Z M4 15.5 H20", body: "Export a time-lapse of the exposure building up, frame by frame." },
-            ].map((f) => (
-              <div key={f.name} className="flex h-full flex-col gap-5 bg-panel p-7 sm:p-8">
-                <Glyph d={f.icon} className="h-7 w-7 text-signal-soft" />
-                <h3 className="font-display text-2xl font-bold text-ink">{f.name}</h3>
-                <p className="text-[15px] leading-relaxed text-ink-2">{f.body}</p>
-              </div>
-            ))}
-          </div>
 
-          <div className="mt-px border border-t-0 border-line bg-line">
-            <div className="grid gap-px lg:grid-cols-[1fr_minmax(0,0.8fr)]">
-              <div className="flex flex-col justify-center gap-4 bg-panel p-7 sm:p-10">
-                <Mono className="text-ink-3">In-app capture</Mono>
-                <h3 className="font-display text-[clamp(1.75rem,4vw,2.75rem)] font-bold leading-tight text-ink">
-                  Or shoot a fresh clip with the exposure locked.
-                </h3>
-                <p className="prose-pretty text-[15px] leading-relaxed text-ink-2">
-                  Record inside the app with exposure and white balance pinned, so every frame
-                  matches before they blend. The cleanest source you can get, no flicker to fix.
-                </p>
-              </div>
-
-              <div className="flex flex-col justify-center bg-panel p-7 sm:p-10">
-                <Mono className="mb-5 text-ink-3">What locked capture means</Mono>
-                <dl className="flex flex-col divide-y divide-line">
-                  {[
-                    { key: "Exposure", val: "Custom · locked at record", glyph: "M12 2 V6 M12 18 V22 M4.93 4.93 L7.76 7.76 M16.24 16.24 L19.07 19.07 M2 12 H6 M18 12 H22 M4.93 19.07 L7.76 16.24 M16.24 7.76 L19.07 4.93" },
-                    { key: "White balance", val: "Locked · no colour shift", glyph: "M12 3 a9 9 0 1 0 0 18 a9 9 0 1 0 0 -18 M12 3 C10 7 10 17 12 21 M12 3 C14 7 14 17 12 21 M3 12 H21" },
-                    { key: "Frame format", val: "BGRA · same as import", glyph: "M4 6 H20 V18 H4 Z M4 10 H20 M10 10 V18" },
-                    { key: "Flicker", val: "None · pipeline stays clean", glyph: "M5 12 L9 8 L13 14 L17 10 L19 12" },
-                  ].map(({ key, val, glyph }) => (
-                    <div key={key} className="flex items-center justify-between gap-4 py-3.5">
-                      <span className="flex items-center gap-3">
-                        <Glyph d={glyph} className="h-4 w-4 shrink-0 text-signal-soft" />
-                        <Mono className="text-ink-2">{key}</Mono>
-                      </span>
-                      <Mono className="text-right text-ink-3">{val}</Mono>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            </div>
+          <div className="mt-px border border-t-0 border-line bg-panel p-7 sm:p-10">
+            <h3 className="font-display text-[clamp(1.75rem,4vw,2.75rem)] font-bold leading-tight text-ink">
+              Or record a clip in the app.
+            </h3>
+            <p className="prose-pretty mt-4 max-w-2xl text-[15px] leading-relaxed text-ink-2">
+              The built-in camera locks exposure and white balance when you hit record, so every
+              frame comes out the same brightness and color. Those clips give the cleanest blends.
+            </p>
           </div>
         </section>
 
@@ -489,12 +617,12 @@ export function LandingPage() {
           <div className="flex flex-col items-start gap-8 border-t border-line pt-16 md:flex-row md:items-end md:justify-between">
             <div>
               <h2 className="font-display text-[clamp(2.75rem,8vw,6rem)] font-extrabold leading-[0.9] text-ink">
-                Take the shot
+                Try it on an old
                 <br />
-                you couldn't take.
+                Live Photo.
               </h2>
               <p className="prose-pretty mt-6 text-[16px] leading-relaxed text-ink-2">
-                Free to try. Use the Live Photos already in your library. iPhone, iOS 17 and up.
+                It's free and works on any iPhone running iOS 17 or later.
               </p>
             </div>
             <AppStoreBadge size="large" />
@@ -505,9 +633,9 @@ export function LandingPage() {
           <div className="mx-auto flex max-w-7xl flex-col gap-6 px-5 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <div className="flex items-center gap-2.5">
               <ApertureMark className="h-5 w-5 text-signal" />
-              <span className="font-display text-lg font-bold text-ink">Long Exposures</span>
+              <span className="font-display text-lg font-bold text-ink">Lapse</span>
             </div>
-            <Mono className="text-ink-3">Photo &amp; Video · iPhone · iOS 17+</Mono>
+            <span className="text-[13px] text-ink-3">For iPhone, iOS 17 and up</span>
             <div className="flex items-center gap-6 text-[13px] text-ink-2">
               <a href="/privacy.html" className="transition-colors hover:text-ink">Privacy</a>
               <a href="mailto:james.william.hou@gmail.com" className="transition-colors hover:text-ink">Support</a>
@@ -530,7 +658,7 @@ function AppStoreBadge({ size = "default" }: { size?: "compact" | "default" | "l
       href="https://github.com/jameshou28/long-exposures/releases/tag/1.2"
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Download Long Exposures from GitHub Releases"
+      aria-label="Download Lapse from GitHub Releases"
       className={`group inline-flex items-center ${gap} border border-line-bright bg-ink text-base transition-all duration-300 hover:border-signal active:scale-[0.98] ${pad}`}
       style={{ transitionTimingFunction: EASE }}
     >
