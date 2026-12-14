@@ -254,15 +254,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
-				DEVELOPMENT_TEAM = 3KFNZ8GCK4;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = ML2FCSKM46;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Long Exposures";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Long Exposures uses the camera to capture footage with locked exposure and white balance for cleaner blends.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Long Exposures saves your finished exposures and build-up videos to your Photos library.";
+				INFOPLIST_KEY_CFBundleDisplayName = Lapse;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Long Exposures reads Live Photos and videos from your library so you can blend them, and saves finished exposures back.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Lapse uses the camera to capture footage with locked exposure and white balance for cleaner blends.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Lapse saves your finished exposures and build-up videos to your Photos library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Lapse reads Live Photos and videos from your library so you can blend them, and saves finished exposures back.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -273,7 +273,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.2;
-				PRODUCT_BUNDLE_IDENTIFIER = "co.jameshou.long-exposures";
+				PRODUCT_BUNDLE_IDENTIFIER = com.jameshou.longexposures;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -291,15 +291,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
-				DEVELOPMENT_TEAM = 3KFNZ8GCK4;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = ML2FCSKM46;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Long Exposures";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Long Exposures uses the camera to capture footage with locked exposure and white balance for cleaner blends.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Long Exposures saves your finished exposures and build-up videos to your Photos library.";
+				INFOPLIST_KEY_CFBundleDisplayName = Lapse;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Long Exposures reads Live Photos and videos from your library so you can blend them, and saves finished exposures back.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Lapse uses the camera to capture footage with locked exposure and white balance for cleaner blends.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Lapse saves your finished exposures and build-up videos to your Photos library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Lapse reads Live Photos and videos from your library so you can blend them, and saves finished exposures back.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -310,7 +310,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.2;
-				PRODUCT_BUNDLE_IDENTIFIER = "co.jameshou.long-exposures";
+				PRODUCT_BUNDLE_IDENTIFIER = com.jameshou.longexposures;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;

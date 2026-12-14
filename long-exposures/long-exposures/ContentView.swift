@@ -36,7 +36,7 @@ struct ContentView: View {
                     landing
                 }
             }
-            .navigationTitle("Long Exposures")
+            .navigationTitle("Lapse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

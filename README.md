@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="long-exposures/long-exposures/Assets.xcassets/AppIcon.appiconset/icon_1024.png" width="120" style="border-radius:26px" alt="Long Exposures app icon"/>
+<img src="long-exposures/long-exposures/Assets.xcassets/AppIcon.appiconset/icon_1024.png" width="120" style="border-radius:26px" alt="Lapse app icon"/>
 
-<h1>Long Exposures</h1>
+<h1>Lapse</h1>
 
 <p><strong>Turn your Live Photos and videos into real long-exposure photographs.</strong><br/></p>
 
@@ -19,7 +19,7 @@
 
 ## What it does
 
-Long Exposures is an iOS app that turns your Live Photos and videos into real long-exposure shots. You can pick a frame range, choose a blend mode, and get motion blur or light trails without a tripod.
+Lapse is an iOS app that turns your Live Photos and videos into real long-exposure shots. You can pick a frame range, choose a blend mode, and get motion blur or light trails without a tripod.
 
 ---
 

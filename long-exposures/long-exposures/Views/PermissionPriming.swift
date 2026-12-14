@@ -31,9 +31,9 @@ struct PermissionPriming: View {
         var message: String {
             switch self {
             case .photos:
-                return "Long Exposures needs access to your photo library to import the Live Photo or video you want to blend. Everything is processed on your device — nothing is uploaded."
+                return "Lapse needs access to your photo library to import the Live Photo or video you want to blend. Everything is processed on your device — nothing is uploaded."
             case .camera:
-                return "Long Exposures needs the camera to record a new clip with locked exposure, so the frames blend cleanly. Recording stays on your device — nothing is uploaded."
+                return "Lapse needs the camera to record a new clip with locked exposure, so the frames blend cleanly. Recording stays on your device — nothing is uploaded."
             }
         }
     }
