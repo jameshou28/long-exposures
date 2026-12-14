@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@800;900&family=Hanken+Grotesk:wght@500;600&display=block" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100vw;height:100vh;overflow:hidden;background:#0b0c0e;font-family:"Hanken Grotesk",sans-serif;color:#f1f3f5}
+svg.bg{position:absolute;inset:0;width:100%;height:100%}
+/* 2800x1300 design box, scaled to fit the canvas */
+.stage{position:absolute;left:50%;top:50%;width:2800px;height:1300px;transform-origin:center}
+.brand{position:absolute;left:0;top:300px;width:1450px}
+.brand .row{display:flex;align-items:center;gap:56px}
+.brand img{width:230px;border-radius:52px;box-shadow:0 30px 90px rgba(0,0,0,.6),0 0 140px rgba(45,140,255,.35)}
+.brand h1{font-family:"Darker Grotesque",sans-serif;font-weight:900;font-size:300px;line-height:.8;letter-spacing:-4px}
+.brand p{margin-top:70px;font-size:92px;line-height:1.12;font-weight:600;color:#aeb4bc}
+.brand p em{font-style:normal;color:#67a9ff}
+.photo{position:absolute;border-radius:44px;overflow:hidden;box-shadow:0 60px 160px rgba(0,0,0,.7),0 0 0 3px rgba(255,255,255,.08)}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.phone{position:absolute;width:600px;height:1300px;border-radius:94px;background:#1d1f23;padding:19px;box-shadow:0 0 0 3px #3a3e45,0 60px 160px rgba(0,0,0,.75),0 0 200px rgba(45,140,255,.2)}
+.screen{position:relative;width:562px;height:1222px;border-radius:76px;overflow:hidden;background:#fff}
+.screen>img.ui{position:absolute;left:0;top:0;width:562px}
+.ov{position:absolute;background:#fff}
+.island{position:absolute;left:50%;top:16px;transform:translateX(-50%);width:170px;height:50px;border-radius:25px;background:#000}
+.sb{position:absolute;top:27px;left:60px;font:600 25px -apple-system,sans-serif;color:#000}
+.title{position:absolute;left:0;right:0;top:102px;text-align:center;font:600 24px -apple-system,sans-serif;color:#000}
+</style></head><body>
+<svg class="bg" viewBox="0 0 3840 1646" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#2d8cff" stop-opacity="0"/><stop offset=".3" stop-color="#2d8cff"/><stop offset=".65" stop-color="#ffb347"/><stop offset="1" stop-color="#ff5e3a" stop-opacity=".2"/></linearGradient>
+    <linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#ffd27a" stop-opacity=".1"/><stop offset=".45" stop-color="#ffd27a"/><stop offset="1" stop-color="#67a9ff" stop-opacity=".3"/></linearGradient>
+    <filter id="glow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="12"/></filter>
+    <radialGradient id="r"><stop offset="0" stop-color="#2d8cff" stop-opacity=".25"/><stop offset="1" stop-color="#2d8cff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle cx="2600" cy="820" r="1100" fill="url(#r)"/>
+  <circle cx="900" cy="700" r="800" fill="url(#r)" opacity=".6"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M-200 1400 C 900 1150, 1800 1560, 2700 1250 S 3700 1050, 4100 1200" stroke="url(#g1)" stroke-width="34" filter="url(#glow)"/>
+    <path d="M-200 1400 C 900 1150, 1800 1560, 2700 1250 S 3700 1050, 4100 1200" stroke="url(#g1)" stroke-width="8"/>
+    <path d="M-200 1480 C 1000 1240, 1900 1640, 2800 1340 S 3700 1150, 4100 1300" stroke="url(#g2)" stroke-width="26" filter="url(#glow)"/>
+    <path d="M-200 1480 C 1000 1240, 1900 1640, 2800 1340 S 3700 1150, 4100 1300" stroke="url(#g2)" stroke-width="5"/>
+    <path d="M-200 1560 C 1100 1330, 2000 1720, 2900 1430 S 3700 1250, 4100 1400" stroke="#ff7a4a" stroke-width="20" filter="url(#glow)" opacity=".6"/>
+    <path d="M-200 1560 C 1100 1330, 2000 1720, 2900 1430 S 3700 1250, 4100 1400" stroke="#ffb08a" stroke-width="4" opacity=".8"/>
+    <path d="M-200 1330 C 800 1060, 1700 1480, 2600 1160 S 3700 960, 4100 1100" stroke="#67a9ff" stroke-width="3" opacity=".5"/>
+  </g>
+</svg>
+<div class="stage" id="stage">
+  <div class="brand">
+    <div class="row"><img src="icon.png"><h1>Lapse</h1></div>
+    <p>Long exposures from your <em>Live&nbsp;Photos.</em></p>
+  </div>
+  <div class="photo" style="left:1640px;top:120px;width:700px;height:1050px;transform:rotate(-5deg)"><img src="hero.jpg" style="object-position:50% 60%"></div>
+  <div class="phone" style="left:2180px;top:0">
+    <div class="screen">
+      <img class="ui" src="screen.png">
+      <div class="ov" style="left:0;top:0;width:562px;height:82px"></div>
+      <div class="island"></div>
+      <div class="sb">9:41</div>
+      <div class="ov" style="left:190px;top:100px;width:182px;height:36px"></div>
+      <div class="title">Lapse</div>
+      <img style="position:absolute;left:23px;top:185px;width:517px;height:389px;border-radius:21px;object-fit:cover" src="hero_land.jpg">
+    </div>
+  </div>
+</div>
+<script>
+const s=document.getElementById('stage');
+const k=Math.min(innerWidth*0.86/2800, innerHeight*0.78/1300);
+s.style.transform=`translate(-50%,-50%) scale(${k})`;
+</script>
+</body></html>

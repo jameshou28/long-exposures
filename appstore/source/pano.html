@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@700;800;900&family=Hanken+Grotesk:wght@400;500;600&display=block" rel="stylesheet">
+<style>
+:root{--W:1290px;--H:2796px;--base:#0b0c0e;--ink:#f1f3f5;--ink2:#aeb4bc;--signal:#2d8cff;--soft:#67a9ff}
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:calc(var(--W)*5);height:var(--H);background:var(--base);position:relative;overflow:hidden;font-family:"Hanken Grotesk",sans-serif;color:var(--ink)}
+.bg{position:absolute;inset:0}
+.slide{position:absolute;top:0;width:var(--W);height:var(--H)}
+.cap{position:absolute;left:110px;right:110px;top:230px}
+.cap h1{font-family:"Darker Grotesque",sans-serif;font-weight:900;font-size:178px;line-height:.9;letter-spacing:-2px}
+.cap h1 em{font-style:normal;color:var(--soft)}
+.cap p{margin-top:44px;font-size:58px;line-height:1.25;color:var(--ink2);font-weight:500;max-width:1000px}
+.eyebrow{font-family:"Hanken Grotesk";font-weight:600;font-size:40px;letter-spacing:8px;text-transform:uppercase;color:var(--signal);margin-bottom:36px}
+
+/* phone */
+.phone{position:absolute;width:960px;height:2080px;border-radius:150px;background:#1d1f23;padding:30px;
+  box-shadow:0 0 0 4px #3a3e45, 0 80px 200px rgba(0,0,0,.7), 0 0 260px rgba(45,140,255,.18)}
+.screen{position:relative;width:900px;height:1956.5px;border-radius:122px;overflow:hidden;background:#fff}
+.screen>img.ui{position:absolute;left:0;top:0;width:900px}
+.ov{position:absolute;background:#fff}
+.island{position:absolute;left:50%;top:26px;transform:translateX(-50%);width:270px;height:80px;border-radius:40px;background:#000}
+.sb{position:absolute;top:44px;font:600 40px -apple-system,"SF Pro Text",sans-serif;color:#000}
+.title{position:absolute;left:0;right:0;text-align:center;font:600 38px -apple-system,"SF Pro Text",sans-serif;color:#000}
+.prev{position:absolute;object-fit:cover}
+
+.card{position:absolute;border-radius:48px;overflow:hidden;box-shadow:0 50px 140px rgba(0,0,0,.65),0 0 0 3px rgba(255,255,255,.08);background:#fff}
+.card img{display:block;width:100%}
+.photo{position:absolute;border-radius:40px;overflow:hidden;box-shadow:0 50px 140px rgba(0,0,0,.7),0 0 0 3px rgba(255,255,255,.08)}
+.photo img{display:block;width:100%;height:100%;object-fit:cover}
+.tag{position:absolute;left:28px;top:28px;padding:14px 30px;border-radius:999px;font-weight:600;font-size:40px;background:rgba(0,0,0,.6);backdrop-filter:blur(10px);color:#fff}
+.tag.on{background:var(--signal)}
+.pill{display:inline-flex;align-items:center;gap:22px;padding:30px 52px;border-radius:999px;background:#15181c;border:2px solid #2a2f36;font-size:54px;font-weight:600;margin:0 0 34px}
+.pill b{color:var(--soft);font-size:58px}
+
+.ctl{position:absolute;background:#fff;border-radius:56px;box-shadow:0 50px 140px rgba(0,0,0,.7);color:#000;font-family:-apple-system,"SF Pro Text",sans-serif}
+.track{position:relative;height:18px;border-radius:9px;background:#e3e3e8;flex:1;margin:0 40px}
+.track i{position:absolute;left:0;top:0;bottom:0;width:50%;border-radius:9px;background:#0a84ff}
+.thumb{position:absolute;left:50%;top:50%;width:120px;height:76px;margin:-38px 0 0 -60px;border-radius:38px;background:#fff;box-shadow:0 6px 22px rgba(0,0,0,.22),0 0 0 1px rgba(0,0,0,.04)}
+.lbls{display:flex;justify-content:space-between;margin-top:34px;font-size:46px;color:#8a8a8e}
+.tog{width:170px;height:100px;border-radius:50px;background:#34c759;position:relative;flex:none}
+.tog::after{content:"";position:absolute;right:6px;top:6px;width:88px;height:88px;border-radius:50%;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.2)}
+</style></head><body>
+
+<!-- continuous light-trail background across all five slides -->
+<svg class="bg" viewBox="0 0 6450 2796" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#2d8cff" stop-opacity="0"/><stop offset=".25" stop-color="#2d8cff"/><stop offset=".6" stop-color="#ffb347"/><stop offset="1" stop-color="#ff5e3a" stop-opacity=".2"/></linearGradient>
+    <linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#ffd27a" stop-opacity=".1"/><stop offset=".4" stop-color="#ffd27a"/><stop offset="1" stop-color="#67a9ff" stop-opacity=".3"/></linearGradient>
+    <filter id="glow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+    <radialGradient id="r" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#2d8cff" stop-opacity=".22"/><stop offset="1" stop-color="#2d8cff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle cx="645" cy="1900" r="1100" fill="url(#r)"/>
+  <circle cx="3225" cy="1700" r="1000" fill="url(#r)"/>
+  <circle cx="5805" cy="1500" r="1000" fill="url(#r)"/>
+  <g fill="none" stroke-linecap="round" opacity=".9">
+    <path d="M-200 2500 C 1200 2150, 2300 2650, 3400 2300 S 5600 2050, 6700 2350" stroke="url(#g1)" stroke-width="40" filter="url(#glow)"/>
+    <path d="M-200 2500 C 1200 2150, 2300 2650, 3400 2300 S 5600 2050, 6700 2350" stroke="url(#g1)" stroke-width="9"/>
+    <path d="M-200 2590 C 1300 2260, 2400 2740, 3500 2400 S 5600 2160, 6700 2460" stroke="url(#g2)" stroke-width="30" filter="url(#glow)"/>
+    <path d="M-200 2590 C 1300 2260, 2400 2740, 3500 2400 S 5600 2160, 6700 2460" stroke="url(#g2)" stroke-width="6"/>
+    <path d="M-200 2680 C 1400 2380, 2500 2800, 3600 2510 S 5600 2270, 6700 2570" stroke="#ff7a4a" stroke-width="22" filter="url(#glow)" opacity=".6"/>
+    <path d="M-200 2680 C 1400 2380, 2500 2800, 3600 2510 S 5600 2270, 6700 2570" stroke="#ffb08a" stroke-width="4" opacity=".8"/>
+    <path d="M-200 2420 C 1100 2080, 2200 2560, 3300 2210 S 5600 1960, 6700 2250" stroke="#67a9ff" stroke-width="3" opacity=".5"/>
+  </g>
+</svg>
+
+<!-- PHONE TEMPLATE is inlined per slide -->
+
+<!-- 1: hero -->
+<section class="slide" style="left:0">
+  <div class="cap"><div class="eyebrow">Lapse</div><h1 style="font-size:165px">Long exposures from your <em>Live&nbsp;Photos.</em></h1></div>
+  <div class="phone" style="left:165px;top:1060px">
+    <div class="screen">
+      <img class="ui" src="screen.png">
+      <div class="ov" style="left:0;top:0;width:900px;height:130px"></div>
+      <div class="island"></div>
+      <div class="sb" style="left:95px">9:41</div>
+      <svg style="position:absolute;right:70px;top:50px" width="170" height="34" viewBox="0 0 170 34"><g fill="#000"><rect x="0" y="22" width="8" height="12" rx="2"/><rect x="13" y="16" width="8" height="18" rx="2"/><rect x="26" y="9" width="8" height="25" rx="2"/><rect x="39" y="2" width="8" height="32" rx="2"/><path d="M80 32l-6-6a9 9 0 0 1 12 0zM68 20a17 17 0 0 1 24 0l-4 4a11 11 0 0 0-16 0zM62 14a25 25 0 0 1 36 0l-4 4a19 19 0 0 0-28 0z"/><rect x="112" y="6" width="48" height="24" rx="7" fill="none" stroke="#000" stroke-width="3"/><rect x="116" y="10" width="40" height="16" rx="3"/><rect x="163" y="13" width="4" height="10" rx="2"/></g></svg>
+      <div class="ov" style="left:300px;top:160px;width:300px;height:56px"></div>
+      <div class="title" style="top:164px">Lapse</div>
+      <img class="prev" src="hero_land.jpg" style="left:36.5px;top:297px;width:829px;height:622px;border-radius:34px">
+    </div>
+  </div>
+</section>
+
+<!-- 2: pick the frames -->
+<section class="slide" style="left:1290px">
+  <div class="cap"><div class="eyebrow">Your call</div><h1>You pick the <em>frames.</em></h1><p>Drag the handles to choose exactly which moments blend. The preview updates as you drag.</p></div>
+  <div class="phone" style="left:165px;top:1180px;transform:rotate(-4deg)">
+    <div class="screen">
+      <img class="ui" src="screen.png">
+      <div class="ov" style="left:0;top:0;width:900px;height:130px"></div>
+      <div class="island"></div>
+      <div class="sb" style="left:95px">9:41</div>
+      <div class="ov" style="left:300px;top:160px;width:300px;height:56px"></div>
+      <div class="title" style="top:164px">Lapse</div>
+      <img class="prev" src="hero_land.jpg" style="left:36.5px;top:297px;width:829px;height:622px;border-radius:34px">
+    </div>
+  </div>
+  <!-- enlarged real timeline control -->
+  <div class="card" style="left:40px;top:1530px;width:1210px;height:330px;padding:20px 0">
+    <div style="width:1210px;height:290px;background:url(screen.png) no-repeat;background-size:1330px auto;background-position:-62px -2288px"></div>
+  </div>
+</section>
+
+<!-- 3: blend modes -->
+<section class="slide" style="left:2580px">
+  <div class="cap"><div class="eyebrow">Three blend modes</div><h1>Light trails or <em>silky blur.</em></h1><p>Average smooths motion, Lighten draws light trails, Darken does the opposite.</p></div>
+  <div class="photo" style="left:150px;top:960px;width:990px;height:1320px"><img src="hero.jpg" style="object-position:50% 70%"></div>
+  <div class="ctl" style="left:70px;top:2130px;width:1150px;padding:60px 64px 54px">
+    <div style="display:flex;align-items:center">
+      <svg width="74" height="74" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4a8.5 8.5 0 1 0 11.5 11.5z" fill="#000"/></svg>
+      <div class="track"><i></i><div class="thumb"></div></div>
+      <svg width="80" height="80" viewBox="0 0 24 24" fill="#000" stroke="#000" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" stroke="none"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    </div>
+    <div class="lbls"><span>Darken</span><span>Average</span><span>Lighten</span></div>
+  </div>
+</section>
+
+<!-- 4: align -->
+<section class="slide" style="left:3870px">
+  <div class="cap"><div class="eyebrow">Align frames</div><h1>Sharp, even <em>handheld.</em></h1><p>Lapse lines up every frame, so the background stays crisp and only the motion blurs.</p></div>
+  <div class="photo" style="left:90px;top:1000px;width:640px;height:850px"><img src="off_up.jpg"><div class="tag">Off</div></div>
+  <div class="photo" style="left:560px;top:1200px;width:640px;height:850px"><img src="on_up.jpg"><div class="tag on">Aligned</div></div>
+  <div class="ctl" style="left:90px;top:2200px;width:1110px;padding:56px 64px;display:flex;align-items:center;justify-content:space-between">
+    <div><div style="font-size:72px;font-weight:500;letter-spacing:-.5px">Align frames</div><div style="font-size:48px;color:#8a8a8e;margin-top:10px">Sharpen background</div></div>
+    <div class="tog"></div>
+  </div>
+</section>
+
+<!-- 5: privacy -->
+<section class="slide" style="left:5160px">
+  <div class="cap"><div class="eyebrow">Private by design</div><h1>Nothing leaves your <em>phone.</em></h1><p>Every frame is processed on device. No account, no uploads, no data collected.</p></div>
+  <img src="icon.png" style="position:absolute;left:395px;top:1150px;width:500px;border-radius:112px;box-shadow:0 60px 160px rgba(0,0,0,.7),0 0 220px rgba(45,140,255,.35)">
+  <div style="position:absolute;left:0;right:0;top:1780px;text-align:center">
+    <div class="pill"><b>✓</b> Works offline</div><br>
+    <div class="pill"><b>✓</b> No account needed</div><br>
+    <div class="pill"><b>✓</b> Free</div>
+  </div>
+</section>
+</body></html>
