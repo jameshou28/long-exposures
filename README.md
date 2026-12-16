@@ -58,6 +58,14 @@ Lapse is an iOS app that turns your Live Photos and videos into real long-exposu
 
 ---
 
+## App Screenshots: 
+
+| Before | After |
+|---|---|
+| ![Before](app.png) | ![After](app2.png) |
+
+---
+
 ## Tech stack
 
 | Layer | Technology |
@@ -106,14 +114,6 @@ long-exposures/
     PermissionPriming.swift
 landing/                  
 ```
-
----
-
-## App Screenshots: 
-
-| Before | After |
-|---|---|
-| ![Before](app.png) | ![After](app2.png) |
 
 ---
 
