@@ -18,11 +18,9 @@ struct TimelineStrip: View {
     /// what VoiceOver reads for a position
     var valueLabel: (Int) -> String = { "Frame \($0 + 1)" }
 
-    @State private var dragOrigin: Int?
-
     private let height: CGFloat = 60
     private let handleWidth: CGFloat = 16
-    private let touchWidth: CGFloat = 44
+    fileprivate static let touchWidth: CGFloat = 44
 
     var body: some View {
         GeometryReader { geo in
@@ -45,7 +43,7 @@ struct TimelineStrip: View {
                     .allowsHitTesting(false)
 
                 handle(isStart: true, slot: slot)
-                    .offset(x: lower + handleWidth - touchWidth)
+                    .offset(x: lower + handleWidth - Self.touchWidth)
                 handle(isStart: false, slot: slot)
                     .offset(x: upper + handleWidth)
             }
@@ -75,36 +73,10 @@ struct TimelineStrip: View {
     }
 
     private func handle(isStart: Bool, slot: CGFloat) -> some View {
-        let index = isStart ? selectionStart : selectionEnd
-        return UnevenRoundedRectangle(
-            topLeadingRadius: isStart ? 6 : 0, bottomLeadingRadius: isStart ? 6 : 0,
-            bottomTrailingRadius: isStart ? 0 : 6, topTrailingRadius: isStart ? 0 : 6)
-            .fill(.tint)
-            .frame(width: handleWidth, height: height)
-            .overlay {
-                Image(systemName: isStart ? "chevron.compact.left" : "chevron.compact.right")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Theme.base)
-            }
-            // the touch target grows outward, away from the other handle
-            .frame(width: touchWidth, alignment: isStart ? .trailing : .leading)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .onChanged { value in
-                        let origin = dragOrigin ?? index
-                        dragOrigin = origin
-                        set(isStart: isStart, to: origin + Int((value.translation.width / slot).rounded()))
-                    }
-                    .onEnded { _ in dragOrigin = nil }
-            )
-            .accessibilityElement()
-            .accessibilityLabel(isStart ? "Range start" : "Range end")
-            .accessibilityValue(valueLabel(index))
-            .accessibilityAdjustableAction { direction in
-                let step = max(1, count / 100)
-                set(isStart: isStart, to: index + (direction == .increment ? step : -step))
-            }
+        StripHandle(isStart: isStart, index: isStart ? selectionStart : selectionEnd, count: count,
+                    slot: slot, size: CGSize(width: handleWidth, height: height), valueLabel: valueLabel) {
+            set(isStart: isStart, to: $0)
+        }
     }
 
     private func set(isStart: Bool, to index: Int) {
@@ -113,5 +85,49 @@ struct TimelineStrip: View {
         } else {
             selectionEnd = max(min(index, count - 1), selectionStart)
         }
+    }
+}
+
+private struct StripHandle: View {
+
+    let isStart: Bool
+    let index: Int
+    let count: Int
+    let slot: CGFloat
+    let size: CGSize
+    let valueLabel: (Int) -> String
+    let move: (Int) -> Void
+
+    /// where this handle was when the drag began. Resets itself however the drag ends.
+    @GestureState private var origin: Int?
+
+    var body: some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isStart ? 6 : 0, bottomLeadingRadius: isStart ? 6 : 0,
+            bottomTrailingRadius: isStart ? 0 : 6, topTrailingRadius: isStart ? 0 : 6)
+            .fill(.tint)
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                Image(systemName: isStart ? "chevron.compact.left" : "chevron.compact.right")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.base)
+            }
+            // the touch target grows outward, away from the other handle
+            .frame(width: TimelineStrip.touchWidth, alignment: isStart ? .trailing : .leading)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($origin) { _, origin, _ in origin = origin ?? index }
+                    .onChanged { value in
+                        move((origin ?? index) + Int((value.translation.width / slot).rounded()))
+                    }
+            )
+            .accessibilityElement()
+            .accessibilityLabel(isStart ? "Range start" : "Range end")
+            .accessibilityValue(valueLabel(index))
+            .accessibilityAdjustableAction { direction in
+                let step = max(1, count / 100)
+                move(index + (direction == .increment ? step : -step))
+            }
     }
 }

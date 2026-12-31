@@ -12,7 +12,7 @@ struct BlendDial: View {
 
     /// -1 = darken, 0 = average, +1 = lighten
     @Binding var bias: Double
-    @State private var dragOrigin: Double?
+    @GestureState private var dragOrigin: Double?
 
     private let tickSpacing: CGFloat = 9
     private let ticksPerSide = 20
@@ -75,14 +75,12 @@ struct BlendDial: View {
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 1)
+                .updating($dragOrigin) { _, origin, _ in origin = origin ?? bias }
                 .onChanged { value in
-                    let origin = dragOrigin ?? bias
-                    dragOrigin = origin
-                    let raw = min(1, max(-1, origin - value.translation.width / travel))
+                    let raw = min(1, max(-1, (dragOrigin ?? bias) - value.translation.width / travel))
                     let nearest = raw.rounded()
                     bias = abs(raw - nearest) < 0.04 ? nearest : (raw * 100).rounded() / 100
                 }
-                .onEnded { _ in dragOrigin = nil }
         )
     }
 }
