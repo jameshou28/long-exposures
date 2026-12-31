@@ -43,7 +43,11 @@ struct CaptureView: View {
             }
         }
         .task { await capture.configure() }
-        .onDisappear { capture.stopSession() }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true } // or the phone locks mid-recording
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            capture.stopSession()
+        }
     }
 
     private var topBar: some View {

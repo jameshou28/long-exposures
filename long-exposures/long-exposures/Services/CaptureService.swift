@@ -100,6 +100,8 @@ private nonisolated final class SessionController: NSObject, AVCaptureFileOutput
     private var device: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var continuation: CheckedContinuation<URL?, Never>?
+    /// recording takes a moment to begin; a stop that arrives before then waits for it
+    private var stopRequested = false
 
     func configure() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -134,7 +136,7 @@ private nonisolated final class SessionController: NSObject, AVCaptureFileOutput
 
     func stopSession() {
         queue.async { [self] in
-            if output.isRecording { output.stopRecording() }
+            requestStop()
             if session.isRunning { session.stopRunning() }
         }
     }
@@ -151,6 +153,7 @@ private nonisolated final class SessionController: NSObject, AVCaptureFileOutput
                     connection.videoRotationAngle = angle
                 }
                 self.continuation = continuation
+                stopRequested = false
                 lockExposureAndWhiteBalance()
                 output.maxRecordedDuration = CMTime(seconds: maxSeconds, preferredTimescale: 600)
                 output.startRecording(to: ImportService.newTempURL(), recordingDelegate: self)
@@ -159,9 +162,17 @@ private nonisolated final class SessionController: NSObject, AVCaptureFileOutput
     }
 
     func stopRecording() {
-        queue.async { [self] in
-            if output.isRecording { output.stopRecording() }
-        }
+        queue.async { [self] in requestStop() }
+    }
+
+    private func requestStop() {
+        stopRequested = true
+        if output.isRecording { output.stopRecording() }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo url: URL,
+                    from connections: [AVCaptureConnection]) {
+        queue.async { [self] in if stopRequested { requestStop() } }
     }
 
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL,
