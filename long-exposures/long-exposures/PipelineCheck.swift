@@ -53,6 +53,8 @@ enum PipelineCheck {
             expect((clip.times.last?.seconds ?? 0) > info.duration * 0.95 - 0.1, "frames cover the whole clip")
             try await checkClosingMidBlend(clip)
             expect(true, "closing while aligning is safe")
+            let resumed = try await checkLeavingMidBlend(clip)
+            expect(resumed, "leaving the app mid-blend gives the same picture on return")
 
             let store = FrameStore(clip)
             print("CHECK \(name) corners tl=\(rgb(clip.previews[0], 0.05, 0.05)) tr=\(rgb(clip.previews[0], 0.95, 0.05)) bl=\(rgb(clip.previews[0], 0.05, 0.95)) br=\(rgb(clip.previews[0], 0.95, 0.95)) size=\(CVPixelBufferGetWidth(clip.previews[0]))x\(CVPixelBufferGetHeight(clip.previews[0]))")
@@ -120,6 +122,30 @@ enum PipelineCheck {
         try await Task.sleep(for: .milliseconds(40))
         model.close()
         try await Task.sleep(for: .seconds(2))
+    }
+
+    /// leaves the app while alignment and exposure are being measured, then comes back.
+    private static func checkLeavingMidBlend(_ clip: ImportedClip) async throws -> Bool {
+        let copy = ImportedClip(url: URL(fileURLWithPath: "/dev/null"), times: clip.times, previews: clip.previews)
+        func editor() throws -> EditorViewModel {
+            let model = EditorViewModel(frameStore: FrameStore(copy), engine: try BlendEngine(), library: LibraryStore(),
+                                        settings: AppSettings(defaults: UserDefaults(suiteName: "pipeline-check")!))
+            model.registrationEnabled = true
+            model.normalizationEnabled = true
+            return model
+        }
+        func finished(_ model: EditorViewModel) async throws -> CGImage? {
+            for _ in 0..<2000 where model.isBlending || model.previewImage == nil { try await Task.sleep(for: .milliseconds(5)) }
+            return model.previewError == nil ? model.previewImage?.cgImage : nil
+        }
+        let undisturbed = try editor(), interrupted = try editor()
+        try await Task.sleep(for: .milliseconds(60))
+        interrupted.enteredBackground()
+        try await Task.sleep(for: .milliseconds(100))
+        interrupted.becameActive()
+        try await Task.sleep(for: .milliseconds(30))
+        guard let a = try await finished(undisturbed), let b = try await finished(interrupted) else { return false }
+        return difference(a, b) == 0
     }
 
     /// exposure matching: a frame at half the light should come back equal to the reference.

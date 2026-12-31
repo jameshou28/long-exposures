@@ -54,8 +54,15 @@ final class FrameStore {
         if let sourceURL { ImportService.removeTempFile(sourceURL) }
         sourceURL = nil
         previewFrames = []
+        discardMeasurements()
+    }
+
+    func discardMeasurements() {
         flowPass?.cancel()
+        flowPass = nil
         meanPass?.cancel()
+        meanPass = nil
+        transformCache.removeAll()
     }
 
     func setRegistration(enabled: Bool) { isRegistered = enabled }

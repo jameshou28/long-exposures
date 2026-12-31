@@ -32,7 +32,13 @@ struct EditorView: View {
         }
         .background(Theme.base)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge) // the controls have to fit beside the picture
-        .onChange(of: scenePhase) { if scenePhase == .active { model.retryIfFailed() } }
+        .onChange(of: scenePhase) {
+            switch scenePhase {
+            case .background: model.enteredBackground()
+            case .active: model.becameActive()
+            default: break
+            }
+        }
         .sheet(isPresented: $isExportPresented) { ExportSheet(model: model) }
         .confirmationDialog("Discard this edit?", isPresented: $isConfirmingClose, titleVisibility: .visible) {
             Button("Discard", role: .destructive, action: onClose)

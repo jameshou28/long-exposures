@@ -102,6 +102,7 @@ final class EditorViewModel {
     /// the last preview's totals, so moving the blend control only re-resolves
     @ObservationIgnored private var accumulated: (key: PreviewKey, totals: BlendAccumulator)?
     @ObservationIgnored private var blendTask: Task<Void, Never>?
+    @ObservationIgnored private var needsBlend = false
 
     private struct PreviewKey: Hashable {
         let selection: ClosedRange<Int>
@@ -127,9 +128,19 @@ final class EditorViewModel {
         frameStore.close()
     }
 
-    /// iOS refuses GPU work in the background; pick up again on return.
-    func retryIfFailed() {
-        if previewError != nil { scheduleBlend() }
+    /// iOS refuses GPU work in the background, so a blend caught there is dropped,
+    /// along with whatever it was still measuring, and started again on return.
+    func enteredBackground() {
+        guard isBlending else { return }
+        blendTask?.cancel()
+        frameStore.discardMeasurements()
+        needsBlend = true
+    }
+
+    func becameActive() {
+        guard needsBlend || previewError != nil else { return }
+        needsBlend = false
+        scheduleBlend()
     }
 
     private func edited() {
@@ -270,7 +281,9 @@ final class EditorViewModel {
     }
 
     func saveVideoToPhotos() async {
-        guard let videoURL else { return }
+        guard let videoURL, !isExporting else { return }
+        beginExport("Saving video…") // keeps the sheet up, so the file outlives the save
+        defer { isExporting = false }
         do {
             try await ExportService.saveVideoToPhotos(videoURL)
             exportMessage = "Video saved to Photos."
