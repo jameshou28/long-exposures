@@ -92,6 +92,61 @@ nonisolated struct ImportService: Sendable {
         return ImportedClip(url: url, times: times, previews: previews)
     }
 
+    /// reads back the exact frames of a saved edit.
+    @concurrent
+    func reopen(_ url: URL, times: [Double],
+                onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> ImportedClip {
+        let reader = try await ClipReader(url: url, picks: times, end: (times.last ?? 0) + 0.05,
+                                          longEdgeCap: Self.previewLongEdge,
+                                          context: CIContext(options: [.cacheIntermediates: false]))
+        var found: [CMTime] = []
+        var previews: [CVPixelBuffer] = []
+        for time in times {
+            guard let (buffer, actual) = try reader.nextFrame(from: time) else { throw ImportError.noFrames }
+            previews.append(buffer)
+            found.append(actual)
+            onProgress?(Double(found.count) / Double(times.count))
+        }
+        guard !found.isEmpty else { throw ImportError.noFrames }
+        return ImportedClip(url: url, times: found, previews: previews)
+    }
+
+    /// clips bigger than this aren't kept: the exposure is saved, but can't be edited later.
+    static let maxKeptBytes = 400_000_000
+
+    /// copies the part of a clip covering `times` to `destination`, without re-encoding.
+    /// Returns the times within the copy, or nil if it would be too big to keep.
+    @concurrent
+    static func keepClip(_ url: URL, times: [Double], at destination: URL) async throws -> [Double]? {
+        guard let first = times.first, let last = times.last else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
+        let (duration, rate) = try await (asset.load(.duration).seconds, track.load(.nominalFrameRate))
+        let bytes = Double((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let start = max(0, first - 0.001)
+        let end = min(duration, last + 3 / Double(max(rate, 1)))
+        let share = (end - start) / max(duration, .ulpOfOne)
+        guard bytes * share < Double(maxKeptBytes) else { return nil }
+
+        var kept = destination
+        if share > 0.9 {
+            try FileManager.default.copyItem(at: url, to: kept) // shares its storage on APFS
+        } else {
+            guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { return nil }
+            export.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600_000),
+                                           end: CMTime(seconds: end, preferredTimescale: 600_000))
+            export.outputURL = kept
+            export.outputFileType = .mov
+            await export.export()
+            guard export.status == .completed else { throw export.error ?? ImportError.noFrames }
+        }
+        // it's a copy of something already in Photos, so keep it out of iCloud backups
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? kept.setResourceValues(values)
+        return share > 0.9 ? times : times.map { $0 - start }
+    }
+
     /// rm a file from temp directory
     static func removeTempFile(_ url: URL) {
         let tempDir = FileManager.default.temporaryDirectory.standardizedFileURL.path

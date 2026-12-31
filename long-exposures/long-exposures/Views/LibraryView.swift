@@ -10,6 +10,7 @@ import SwiftUI
 struct LibraryGrid: View {
 
     let library: LibraryStore
+    let onEdit: (Exposure) -> Void
     @State private var selected: Exposure?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
@@ -25,7 +26,7 @@ struct LibraryGrid: View {
                 }
             }
         }
-        .fullScreenCover(item: $selected) { ExposureDetailView(library: library, exposure: $0) }
+        .fullScreenCover(item: $selected) { ExposureDetailView(library: library, exposure: $0, onEdit: onEdit) }
     }
 }
 
@@ -49,6 +50,7 @@ struct ExposureDetailView: View {
 
     let library: LibraryStore
     let exposure: Exposure
+    let onEdit: (Exposure) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var image: UIImage?
@@ -85,6 +87,13 @@ struct ExposureDetailView: View {
                 }
                 .font(.footnote.monospacedDigit())
 
+                if library.clipURL(for: exposure) != nil {
+                    Button("Edit") {
+                        dismiss()
+                        onEdit(exposure)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                }
                 HStack(spacing: 10) {
                     Button("Save to Photos") { Task { await saveToPhotos() } }
                         .buttonStyle(SecondaryButtonStyle())

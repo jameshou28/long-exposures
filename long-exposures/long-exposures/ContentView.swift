@@ -72,7 +72,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $isSettingsPresented) {
-            SettingsView(settings: settings) {
+            SettingsView(settings: settings, library: library) {
                 isSettingsPresented = false
                 isOnboardingPresented = true
             }
@@ -111,7 +111,7 @@ struct ContentView: View {
             .padding(.trailing, 8)
             .padding(.bottom, 8)
 
-            if library.exposures.isEmpty { emptyLibrary } else { LibraryGrid(library: library) }
+            if library.exposures.isEmpty { emptyLibrary } else { LibraryGrid(library: library, onEdit: reopen) }
             actionBar
         }
     }
@@ -230,12 +230,30 @@ struct ContentView: View {
     private func openEditor(_ url: URL, seconds: ClosedRange<Double>?) async throws {
         importStatus = "Reading frames…"
         let engine = try BlendEngine()
-        let clip = try await importService.importClip(from: url, seconds: seconds) { fraction in
-            Task { @MainActor in if importTask != nil { importProgress = fraction } }
+        let clip = try await Foreground.run {
+            try await importService.importClip(from: url, seconds: seconds, onProgress: progressHandler)
         }
         try Task.checkCancellation()
         editorModel = EditorViewModel(frameStore: FrameStore(clip), engine: engine,
                                       library: library, settings: settings)
+    }
+
+    /// opens a saved exposure with the frames and settings it was made with.
+    private func reopen(_ exposure: Exposure) {
+        guard let edit = exposure.edit, let url = library.clipURL(for: exposure) else { return }
+        runImport("Opening…") {
+            let engine = try BlendEngine()
+            let clip = try await Foreground.run {
+                try await importService.reopen(url, times: edit.times, onProgress: progressHandler)
+            }
+            try Task.checkCancellation()
+            editorModel = EditorViewModel(frameStore: FrameStore(clip), engine: engine, library: library,
+                                          settings: settings, editing: exposure)
+        }
+    }
+
+    private var progressHandler: @Sendable (Double) -> Void {
+        { fraction in Task { @MainActor in if importTask != nil { importProgress = fraction } } }
     }
 
     private func runImport(_ status: String, _ work: @escaping () async throws -> Void) {

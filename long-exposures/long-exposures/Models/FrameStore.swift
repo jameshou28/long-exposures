@@ -44,7 +44,7 @@ final class FrameStore {
     @ObservationIgnored private var flowPass: Task<[FlowField?], Never>?
     @ObservationIgnored private var meanPass: Task<[SIMD3<Float>], Never>?
 
-    /// takes ownership of the clip's file; it is deleted by `close()`.
+    /// takes ownership of the clip's file if it's a temp file; `close()` deletes it.
     init(_ clip: ImportedClip) {
         sourceURL = clip.url
         times = clip.times
@@ -56,6 +56,12 @@ final class FrameStore {
         sourceURL = nil
         previewFrames = []
         discardMeasurements()
+    }
+
+    /// keeps the clip for later editing. Returns the frame times within the copy.
+    func keepClip(at destination: URL) async throws -> [Double]? {
+        guard let sourceURL else { return nil }
+        return try await ImportService.keepClip(sourceURL, times: times.map(\.seconds), at: destination)
     }
 
     func discardMeasurements() {

@@ -62,6 +62,14 @@ enum PipelineCheck {
             let resumed = try await checkLeavingMidBlend(clip)
             expect(resumed, "leaving the app mid-blend gives the same picture on return")
 
+            try checkOldLibrary(expect)
+            if clip.times.count >= 8 {
+                try await checkEditingAgain(clip, "whole clip", expect)
+                let part = try await ImportService().importClip(
+                    from: url, seconds: info.duration * 0.3...info.duration * 0.6)
+                try await checkEditingAgain(part, "part of clip", expect)
+            }
+
             let store = FrameStore(clip)
             print("CHECK \(name) corners tl=\(rgb(clip.previews[0], 0.05, 0.05)) tr=\(rgb(clip.previews[0], 0.95, 0.05)) bl=\(rgb(clip.previews[0], 0.05, 0.95)) br=\(rgb(clip.previews[0], 0.95, 0.95)) size=\(CVPixelBufferGetWidth(clip.previews[0]))x\(CVPixelBufferGetHeight(clip.previews[0]))")
 
@@ -152,6 +160,77 @@ enum PipelineCheck {
         try await Task.sleep(for: .milliseconds(30))
         guard let a = try await finished(undisturbed), let b = try await finished(interrupted) else { return false }
         return difference(a, b) == 0
+    }
+
+    private static func scratchLibrary() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("check-\(UUID().uuidString)")
+    }
+
+    /// an index written by 1.2 has no "edit" key and must still load.
+    private static func checkOldLibrary(_ expect: (Bool, String) -> Void) throws {
+        let folder = scratchLibrary()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data([0]).write(to: folder.appendingPathComponent("a.jpg"))
+        try Data(#"[{"mode":"lighten 62%","frameCount":167,"id":"BB8D6966-2AB4-46D8-A590-D9A5477FD5FB","createdAt":820100111.59,"imageFileName":"a.jpg"}]"#.utf8)
+            .write(to: folder.appendingPathComponent("index.json"))
+        let library = LibraryStore(directory: folder)
+        expect(library.exposures.count == 1 && library.clipURL(for: library.exposures[0]) == nil,
+               "a 1.2 library loads, without an Edit button")
+    }
+
+    /// save, quit, reopen from disk, change, save changes, delete.
+    private static func checkEditingAgain(_ clip: ImportedClip, _ what: String,
+                                          _ expect: (Bool, String) -> Void) async throws {
+        let folder = scratchLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = AppSettings(defaults: UserDefaults(suiteName: "pipeline-check")!)
+        settings.keepsClips = true
+        settings.defaultResolution = .standard
+        func settle(_ model: EditorViewModel) async throws -> CGImage? {
+            for _ in 0..<4000 where model.isBlending || model.previewImage == nil { try await Task.sleep(for: .milliseconds(5)) }
+            return model.previewImage?.cgImage
+        }
+
+        let model = EditorViewModel(frameStore: FrameStore(clip), engine: try BlendEngine(),
+                                    library: LibraryStore(directory: folder), settings: settings)
+        let last = clip.times.count - 1
+        model.selectionStart = last / 4
+        model.selectionEnd = last / 2
+        model.blendBias = 0.4
+        model.registrationEnabled = true
+        try await Task.sleep(for: .milliseconds(30))
+        let before = try await settle(model)
+        await model.save(to: .newExposure)
+
+        let library = LibraryStore(directory: folder) // read back from disk
+        guard let saved = library.exposures.first, let edit = saved.edit, let url = library.clipURL(for: saved) else {
+            return expect(false, "\(what): saved with its clip (\(model.exportMessage ?? ""))")
+        }
+        let size = ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1000
+        let reopened = try await ImportService().reopen(url, times: edit.times)
+        let worst = zip(clip.previews, reopened.previews).map { difference($0, $1) }.max() ?? 255
+        expect(reopened.times.count == clip.times.count && worst <= 3,
+               "\(what): reopened with the same \(reopened.times.count) frames (max diff \(worst), clip \(size)KB)")
+
+        let again = EditorViewModel(frameStore: FrameStore(reopened), engine: try BlendEngine(),
+                                    library: library, settings: settings, editing: saved)
+        try await Task.sleep(for: .milliseconds(30))
+        let after = try await settle(again)
+        expect(again.selection == last / 4...last / 2 && again.blendBias == 0.4 && again.registrationEnabled
+               && !again.hasUnsavedEdits, "\(what): settings came back")
+        if let before, let after { expect(difference(before, after) <= 1, "\(what): same picture") }
+
+        again.blendBias = -1
+        _ = try await settle(again)
+        await again.save(to: .update)
+        let updated = LibraryStore(directory: folder).exposures
+        expect(updated.count == 1 && updated[0].id == saved.id && updated[0].edit?.bias == -1 && updated[0].mode == "darken",
+               "\(what): changes saved in place (\(again.exportMessage ?? ""))")
+        library.delete(library.exposures[0])
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        expect(left == ["index.json"], "\(what): deleting leaves nothing behind \(left)")
+        FramePool.shared.drain()
     }
 
     /// exposure matching: a frame at half the light should come back equal to the reference.

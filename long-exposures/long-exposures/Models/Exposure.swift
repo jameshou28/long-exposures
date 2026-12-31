@@ -7,19 +7,34 @@
 
 import Foundation
 
+/// everything needed to open a saved exposure in the editor again.
+struct SavedEdit: Codable, Hashable {
+    var clipFileName: String
+    var times: [Double] // the picked frames, in seconds into the kept clip
+    var start: Int
+    var end: Int
+    var bias: Double
+    var align: Bool
+    var matchExposure: Bool
+    var smooth: Bool
+}
+
 struct Exposure: Identifiable, Codable, Hashable {
     let id: UUID
     let createdAt: Date
     let mode: String // BlendMode raw label
     let frameCount: Int // num of frames blended
     let imageFileName: String // file name
+    let edit: SavedEdit? // nil for exposures saved before 1.3, or without a clip
 
-    init(id: UUID = UUID(), createdAt: Date = Date(), mode: String, frameCount: Int, imageFileName: String) {
+    init(id: UUID = UUID(), createdAt: Date = Date(), mode: String, frameCount: Int, imageFileName: String,
+         edit: SavedEdit? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.mode = mode
         self.frameCount = frameCount
         self.imageFileName = imageFileName
+        self.edit = edit
     }
 }
 

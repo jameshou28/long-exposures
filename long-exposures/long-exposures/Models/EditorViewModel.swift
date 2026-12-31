@@ -16,6 +16,9 @@ final class EditorViewModel {
     @ObservationIgnored private let frameStore: FrameStore
     @ObservationIgnored private let engine: BlendEngine
     @ObservationIgnored private let library: LibraryStore
+    @ObservationIgnored private let settings: AppSettings
+    /// the saved exposure being edited; nil for a new one
+    private(set) var editing: Exposure?
 
     private(set) var thumbnails: [UIImage] = []
     private(set) var previewError: String?
@@ -109,16 +112,33 @@ final class EditorViewModel {
         let aligned, matched, smoothed: Bool
     }
 
-    init(frameStore: FrameStore, engine: BlendEngine, library: LibraryStore, settings: AppSettings) {
+    init(frameStore: FrameStore, engine: BlendEngine, library: LibraryStore, settings: AppSettings,
+         editing: Exposure? = nil) {
         self.frameStore = frameStore
         self.engine = engine
         self.library = library
+        self.settings = settings
+        self.editing = editing
         thumbnails = frameStore.makeThumbnails()
         blendBias = Double(settings.defaultMode.bias)
         exportResolution = settings.defaultResolution
         selectionEnd = max(0, frameStore.previewFrames.count - 1)
+        if let edit = editing?.edit {
+            let last = selectionEnd
+            blendBias = edit.bias
+            selectionEnd = min(max(edit.end, 0), last)
+            selectionStart = min(max(edit.start, 0), selectionEnd)
+            registrationEnabled = edit.align
+            normalizationEnabled = edit.matchExposure
+            interpolationEnabled = edit.smooth
+        }
+        // property observers don't run during init
+        frameStore.setRegistration(enabled: registrationEnabled)
+        frameStore.setNormalization(enabled: normalizationEnabled)
+        frameStore.setInterpolation(enabled: interpolationEnabled)
         edited()
         hasEdits = false
+        savedImageURL = editing.map(library.imageURL)
     }
 
     /// stops work in flight and deletes the clip and temp video. Call when the editor closes.
@@ -210,6 +230,7 @@ final class EditorViewModel {
         let selection = selection
         let bias = Float(blendBias)
         let count = Double(selection.count)
+        defer { FramePool.shared.drain() }
         let feed = try await feed(for: selection, longEdgeCap: exportResolution.longEdgeCap)
         let totals = try await engine.accumulate(feed) { [weak self] done in
             Task { @MainActor [weak self] in self?.exportProgress = Double(done) / count }
@@ -223,32 +244,75 @@ final class EditorViewModel {
         return BlendFeed(stream: stream, interpolation: interpolation)
     }
 
-    func export(saveToPhotos: Bool) async {
+    enum SaveTarget {
+        case photos // and the library too, for a new exposure
+        case newExposure
+        case update // the exposure being edited
+    }
+
+    func save(to target: SaveTarget) async {
         guard !isExporting else { return }
         beginExport("Rendering…")
         defer { isExporting = false }
 
         let image: CGImage
         do {
-            if let finalImage { image = finalImage } else { image = try await renderFinal() }
+            if let finalImage { image = finalImage } else { image = try await Foreground.run(renderFinal) }
             finalImage = image
-            if savedImageURL == nil {
-                let saved = try library.add(image: image, modeLabel: BlendMode.label(forBias: Float(blendBias)),
-                                            frameCount: selection.count)
-                savedImageURL = library.imageURL(for: saved)
+            let label = BlendMode.label(forBias: Float(blendBias))
+            switch target {
+            case .update:
+                guard let current = editing else { return }
+                let updated = try library.update(current, image: image, modeLabel: label,
+                                                 frameCount: selection.count, edit: savedEdit(reusing: current.edit))
+                editing = updated
+                savedImageURL = library.imageURL(for: updated)
+                exportMessage = "Changes saved."
+            case .newExposure, .photos:
+                if savedImageURL == nil, target == .newExposure || editing == nil {
+                    let edit = await keepClip()
+                    let saved = try library.add(image: image, modeLabel: label,
+                                                frameCount: selection.count, edit: edit)
+                    savedImageURL = library.imageURL(for: saved)
+                }
+                exportMessage = "Saved in Lapse."
             }
-            exportMessage = "Saved in Lapse."
         } catch {
             exportMessage = "Couldn't save: \(error.localizedDescription)"
             return
         }
-        guard saveToPhotos else { return }
+        guard target == .photos else { return }
+        let alsoInLapse = savedImageURL != nil
         do {
             try await ExportService.saveToPhotos(image)
-            exportMessage = "Saved to Photos, and in Lapse."
+            exportMessage = alsoInLapse ? "Saved to Photos, and in Lapse." : "Saved to Photos."
         } catch {
-            exportMessage = "Saved in Lapse, but not to Photos. \(error.localizedDescription)"
+            exportMessage = (alsoInLapse ? "Saved in Lapse, but not to Photos. " : "Couldn't save to Photos. ")
+                + error.localizedDescription
         }
+    }
+
+    /// copies the clip into the library. Failing that, the exposure is still saved, just not editable.
+    private func keepClip() async -> SavedEdit? {
+        guard settings.keepsClips else { return nil }
+        let destination = library.newClipURL()
+        do {
+            guard let times = try await frameStore.keepClip(at: destination) else { return nil }
+            return savedEdit(clip: destination.lastPathComponent, times: times)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+    }
+
+    private func savedEdit(reusing old: SavedEdit?) -> SavedEdit? {
+        old.map { savedEdit(clip: $0.clipFileName, times: $0.times) }
+    }
+
+    private func savedEdit(clip: String, times: [Double]) -> SavedEdit {
+        SavedEdit(clipFileName: clip, times: times, start: selection.lowerBound, end: selection.upperBound,
+                  bias: blendBias, align: registrationEnabled, matchExposure: normalizationEnabled,
+                  smooth: interpolationEnabled)
     }
 
     /// Renders build up vid
@@ -263,21 +327,26 @@ final class EditorViewModel {
         defer { isExporting = false }
 
         do {
-            let fps = Self.videoFPS
-            let renderer = BuildUpVideoRenderer(
-                engine: engine,
-                feed: try await feed(for: selection, longEdgeCap: Self.videoLongEdgeCap),
-                frameCount: selection.count, bias: Float(blendBias), maxBodyFrames: fps * 4)
-            videoURL = try await VideoExportService().encode(
-                totalFrames: renderer.steps.count + fps, fps: fps,
-                frameProvider: { try await renderer.composite(at: $0) },
-                onProgress: { [weak self] fraction in
-                    Task { @MainActor [weak self] in self?.exportProgress = fraction }
-                })
+            videoURL = try await Foreground.run(renderVideo)
             exportMessage = "Build-up video ready."
         } catch {
             exportMessage = "Couldn't make the video: \(error.localizedDescription)"
         }
+    }
+
+    private func renderVideo() async throws -> URL {
+        defer { FramePool.shared.drain() }
+        let fps = Self.videoFPS
+        let renderer = BuildUpVideoRenderer(
+            engine: engine,
+            feed: try await feed(for: selection, longEdgeCap: Self.videoLongEdgeCap),
+            frameCount: selection.count, bias: Float(blendBias), maxBodyFrames: fps * 4)
+        return try await VideoExportService().encode(
+            totalFrames: renderer.steps.count + fps, fps: fps,
+            frameProvider: { try await renderer.composite(at: $0) },
+            onProgress: { [weak self] fraction in
+                Task { @MainActor [weak self] in self?.exportProgress = fraction }
+            })
     }
 
     func saveVideoToPhotos() async {

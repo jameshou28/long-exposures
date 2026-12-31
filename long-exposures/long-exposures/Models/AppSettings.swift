@@ -16,6 +16,7 @@ final class AppSettings {
         static let defaultMode = "settings.defaultBlendMode"
         static let defaultResolution = "settings.defaultExportResolution"
         static let hasSeenOnboarding = "settings.hasSeenOnboarding"
+        static let keepsClips = "settings.keepsClips"
     }
 
     private let defaults: UserDefaults
@@ -32,6 +33,11 @@ final class AppSettings {
         didSet { defaults.set(hasSeenOnboarding, forKey: Key.hasSeenOnboarding) }
     }
 
+    /// keep each exposure's clip so it can be edited again
+    var keepsClips: Bool {
+        didSet { defaults.set(keepsClips, forKey: Key.keepsClips) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.defaultMode = defaults.string(forKey: Key.defaultMode)
@@ -39,6 +45,7 @@ final class AppSettings {
         self.defaultResolution = defaults.string(forKey: Key.defaultResolution)
             .flatMap(ExportResolution.init(rawValue:)) ?? .full
         self.hasSeenOnboarding = defaults.bool(forKey: Key.hasSeenOnboarding)
+        self.keepsClips = defaults.object(forKey: Key.keepsClips) as? Bool ?? true
     }
 }
 

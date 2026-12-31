@@ -11,6 +11,7 @@ import SwiftUI
 struct SettingsView: View {
 
     @Bindable var settings: AppSettings
+    let library: LibraryStore
     /// Re-opens the first-launch intro.
     var onShowOnboarding: () -> Void = {}
 
@@ -51,6 +52,14 @@ struct SettingsView: View {
                 Text("Defaults")
             } footer: {
                 Text("New edits open with these. You can still change them per edit.")
+            }
+
+            Section {
+                Toggle("Keep clips for editing", isOn: $settings.keepsClips)
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Lets you open a saved exposure and change it. Kept clips use \(library.clipBytes.formatted(.byteCount(style: .file))). Deleting an exposure deletes its clip.")
             }
 
             Section {

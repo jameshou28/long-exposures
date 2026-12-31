@@ -21,14 +21,22 @@ struct ExportSheet: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Button("Save to Photos") { Task { await model.export(saveToPhotos: true) } }
+                    Button("Save to Photos") { Task { await model.save(to: .photos) } }
                         .buttonStyle(PrimaryButtonStyle())
                     HStack(spacing: 10) {
-                        Button(model.savedImageURL == nil ? "Save in Lapse" : "Saved") {
-                            Task { await model.export(saveToPhotos: false) }
+                        if model.savedImageURL != nil {
+                            Button("Saved") {}
+                                .buttonStyle(SecondaryButtonStyle())
+                                .disabled(true)
+                        } else if model.editing != nil {
+                            Button("Save changes") { Task { await model.save(to: .update) } }
+                                .buttonStyle(SecondaryButtonStyle())
+                            Button("Save as new") { Task { await model.save(to: .newExposure) } }
+                                .buttonStyle(SecondaryButtonStyle())
+                        } else {
+                            Button("Save in Lapse") { Task { await model.save(to: .newExposure) } }
+                                .buttonStyle(SecondaryButtonStyle())
                         }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(model.savedImageURL != nil)
                         if let url = model.savedImageURL {
                             ShareLink(item: url) { Text("Share") }
                                 .buttonStyle(SecondaryButtonStyle())
