@@ -20,6 +20,8 @@ nonisolated final class FrameStream: @unchecked Sendable {
     func next() throws -> CVPixelBuffer? { try autoreleasepool { try pull() } }
 }
 
+/// One per clip, never reused: measurements finish on their own schedule, and a
+/// late result must not land in the next clip's caches.
 @Observable
 @MainActor
 final class FrameStore {
@@ -40,25 +42,17 @@ final class FrameStore {
     @ObservationIgnored private var transformCache: [Int: [FrameTransform]] = [:]
     @ObservationIgnored private var meanCache: [SIMD3<Float>]?
 
-    /// takes ownership of the clip's file; it is deleted by `clear()`.
-    func ingest(_ clip: ImportedClip) {
-        clear()
+    /// takes ownership of the clip's file; it is deleted by `close()`.
+    init(_ clip: ImportedClip) {
         sourceURL = clip.url
         times = clip.times
         previewFrames = clip.previews
     }
 
-    func clear() {
+    func close() {
         if let sourceURL { ImportService.removeTempFile(sourceURL) }
         sourceURL = nil
-        times = []
         previewFrames = []
-        transformCache.removeAll()
-        flowCache = nil
-        meanCache = nil
-        isRegistered = false
-        isNormalized = false
-        isInterpolated = false
     }
 
     func setRegistration(enabled: Bool) { isRegistered = enabled }
@@ -67,8 +61,9 @@ final class FrameStore {
 
     /// preview-res frames for range, processed as they are pulled.
     func previewStream(for range: ClosedRange<Int>) async -> FrameStream {
-        let process = await processor(for: range)
+        // taken before the await: closing the editor empties `previewFrames` meanwhile
         let box = PixelBufferBox(buffers: Array(previewFrames[range]))
+        let process = await processor(for: range)
         var index = 0
         return FrameStream {
             guard index < box.buffers.count else { return nil }
@@ -80,8 +75,8 @@ final class FrameStore {
     /// the same frames re-read from the clip, at full res or capped to `longEdgeCap`.
     func fullResolutionStream(for range: ClosedRange<Int>, longEdgeCap: CGFloat?) async throws -> FrameStream {
         guard let sourceURL else { throw ImportError.noFrames }
-        let process = await processor(for: range)
         let wanted = times[range].map(\.seconds)
+        let process = await processor(for: range)
         let reader = try await ClipReader(url: sourceURL, picks: wanted, end: (wanted.last ?? 0) + 0.05,
                                           longEdgeCap: longEdgeCap, context: ciContext)
         var index = 0

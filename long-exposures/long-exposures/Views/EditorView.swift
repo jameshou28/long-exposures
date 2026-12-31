@@ -14,6 +14,8 @@ struct EditorView: View {
 
     @State private var isExportPresented = false
     @State private var isConfirmingClose = false
+    @GestureState private var isHolding = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +32,7 @@ struct EditorView: View {
         }
         .background(Theme.base)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge) // the controls have to fit beside the picture
+        .onChange(of: scenePhase) { if scenePhase == .active { model.retryIfFailed() } }
         .sheet(isPresented: $isExportPresented) { ExportSheet(model: model) }
         .confirmationDialog("Discard this edit?", isPresented: $isConfirmingClose, titleVisibility: .visible) {
             Button("Discard", role: .destructive, action: onClose)
@@ -95,11 +98,8 @@ struct EditorView: View {
                 .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in model.isComparing = true }
-                .onEnded { _ in model.isComparing = false }
-        )
+        .gesture(DragGesture(minimumDistance: 0).updating($isHolding) { _, holding, _ in holding = true })
+        .onChange(of: isHolding) { model.isComparing = isHolding }
     }
 
     private var timeline: some View {

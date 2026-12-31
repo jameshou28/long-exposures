@@ -10,6 +10,7 @@
 
 #if DEBUG
 import CoreImage
+import CoreMedia
 import CoreVideo
 import UIKit
 
@@ -48,8 +49,12 @@ enum PipelineCheck {
                    "short clips keep every frame")
             expect(zip(clip.times, clip.times.dropFirst()).allSatisfy { $0 < $1 }, "timestamps increase")
 
-            let store = FrameStore()
-            store.ingest(clip)
+            // the last frame starts a little before the clip ends
+            expect((clip.times.last?.seconds ?? 0) > info.duration * 0.95 - 0.1, "frames cover the whole clip")
+            try await checkClosingMidBlend(clip)
+            expect(true, "closing while aligning is safe")
+
+            let store = FrameStore(clip)
             print("CHECK \(name) corners tl=\(rgb(clip.previews[0], 0.05, 0.05)) tr=\(rgb(clip.previews[0], 0.95, 0.05)) bl=\(rgb(clip.previews[0], 0.05, 0.95)) br=\(rgb(clip.previews[0], 0.95, 0.95)) size=\(CVPixelBufferGetWidth(clip.previews[0]))x\(CVPixelBufferGetHeight(clip.previews[0]))")
 
             // the frames exported must be the frames previewed
@@ -66,6 +71,7 @@ enum PipelineCheck {
             _ = monitor.takeStall() // the comparison above decodes on the main thread; the app never does
             var worstStall = 0.0
             for allOn in [false, true] {
+                let store = FrameStore(clip)
                 store.setRegistration(enabled: allOn)
                 store.setNormalization(enabled: allOn)
                 store.setInterpolation(enabled: allOn)
@@ -102,6 +108,18 @@ enum PipelineCheck {
         if !path.hasPrefix("/") { try? FileManager.default.removeItem(at: url) }
         print("CHECK \(name) DONE failures=\(failures)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// closes an editor while alignment is still being measured. Used to trap.
+    private static func checkClosingMidBlend(_ clip: ImportedClip) async throws {
+        // a made-up URL, so closing doesn't delete the clip being checked
+        let copy = ImportedClip(url: URL(fileURLWithPath: "/dev/null"), times: clip.times, previews: clip.previews)
+        let model = EditorViewModel(frameStore: FrameStore(copy), engine: try BlendEngine(), library: LibraryStore(),
+                                    settings: AppSettings(defaults: UserDefaults(suiteName: "pipeline-check")!))
+        model.registrationEnabled = true
+        try await Task.sleep(for: .milliseconds(40))
+        model.close()
+        try await Task.sleep(for: .seconds(2))
     }
 
     /// exposure matching: a frame at half the light should come back equal to the reference.

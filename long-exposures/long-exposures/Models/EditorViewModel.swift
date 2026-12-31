@@ -120,10 +120,16 @@ final class EditorViewModel {
         hasEdits = false
     }
 
-    /// stops work in flight and deletes the temp video. Call when the editor closes.
+    /// stops work in flight and deletes the clip and temp video. Call when the editor closes.
     func close() {
         blendTask?.cancel()
         discardVideo()
+        frameStore.close()
+    }
+
+    /// iOS refuses GPU work in the background; pick up again on return.
+    func retryIfFailed() {
+        if previewError != nil { scheduleBlend() }
     }
 
     private func edited() {
@@ -173,15 +179,15 @@ final class EditorViewModel {
                 let stream = await frameStore.previewStream(for: key.selection)
                 try Task.checkCancellation()
                 totals = try await engine.accumulate(BlendFeed(stream: stream, interpolation: interpolation))
-                try Task.checkCancellation()
-                accumulated = (key, totals)
             }
             let image = try await engine.resolve(totals, bias: bias)
             try Task.checkCancellation()
+            accumulated = (key, totals) // only once it has resolved: a failed one stays failed
             blendedImage = UIImage(cgImage: image)
             previewError = nil
-        } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled else { return }
+            accumulated = nil
             previewError = error.localizedDescription
         }
     }

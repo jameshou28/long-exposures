@@ -11,13 +11,14 @@ import AVFoundation
 
 struct ContentView: View {
 
-    @State private var frameStore = FrameStore()
     @State private var library = LibraryStore()
     @State private var settings = AppSettings()
 
     @State private var editorModel: EditorViewModel?
     @State private var pendingClip: PendingClip?
     @State private var importTask: Task<Void, Never>?
+    /// goes up when an import starts or is cancelled, so an abandoned one can't touch the screen
+    @State private var importRun = 0
     @State private var importProgress: Double?
     @State private var importStatus = ""
     @State private var notice: Notice?
@@ -143,7 +144,7 @@ struct ContentView: View {
                         ProgressView(value: importProgress ?? 0)
                             .opacity(importProgress == nil ? 0.4 : 1)
                     }
-                    Button("Cancel") { importTask?.cancel() }
+                    Button("Cancel", action: cancelImport)
                         .buttonStyle(SecondaryButtonStyle(fullWidth: false))
                 }
                 .frame(minHeight: 52)
@@ -191,7 +192,6 @@ struct ContentView: View {
     private func closeEditor() {
         editorModel?.close()
         editorModel = nil
-        frameStore.clear()
     }
 
     // MARK: import
@@ -203,6 +203,7 @@ struct ContentView: View {
             do {
                 try Task.checkCancellation()
                 let info = try await importService.info(for: url)
+                try Task.checkCancellation()
                 if info.needsTrim {
                     pendingClip = PendingClip(url: url, info: info)
                 } else {
@@ -232,8 +233,8 @@ struct ContentView: View {
         let clip = try await importService.importClip(from: url, seconds: seconds) { fraction in
             Task { @MainActor in if importTask != nil { importProgress = fraction } }
         }
-        frameStore.ingest(clip)
-        editorModel = EditorViewModel(frameStore: frameStore, engine: engine,
+        try Task.checkCancellation()
+        editorModel = EditorViewModel(frameStore: FrameStore(clip), engine: engine,
                                       library: library, settings: settings)
     }
 
@@ -241,16 +242,24 @@ struct ContentView: View {
         guard importTask == nil else { return }
         notice = nil
         importStatus = status
+        importRun += 1
+        let run = importRun
         importTask = Task {
-            do {
-                try await work()
-            } catch is CancellationError {
-            } catch {
-                notice = Notice(text: error.localizedDescription)
-            }
+            var failure: Error?
+            do { try await work() } catch { failure = error }
+            guard run == importRun else { return } // cancelled; the screen has moved on
+            if let failure { notice = Notice(text: failure.localizedDescription) }
             importTask = nil
             importProgress = nil
         }
+    }
+
+    /// frees the screen right away; a download can take a while to notice it was cancelled.
+    private func cancelImport() {
+        importTask?.cancel()
+        importRun += 1
+        importTask = nil
+        importProgress = nil
     }
 }
 
