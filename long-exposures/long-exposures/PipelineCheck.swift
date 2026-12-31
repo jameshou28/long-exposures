@@ -4,6 +4,8 @@
 //
 //  Debug-only end-to-end check: import, preview, export and video for one clip.
 //    simctl launch --console <device> com.jameshou.longexposures --check <clip path>
+//  On a phone, copy the clip into the app's Documents and pass just its name;
+//  it is deleted once the check finishes.
 //
 
 #if DEBUG
@@ -32,6 +34,7 @@ enum PipelineCheck {
         do {
             try checkKnownBlend(expect)
             try await checkKnownBlendGPU(expect)
+            checkKnownShift(expect)
 
             var clock = Date()
             func lap() -> String { defer { clock = Date() }; return String(format: "%.2fs", Date().timeIntervalSince(clock)) }
@@ -96,6 +99,7 @@ enum PipelineCheck {
         } catch {
             expect(false, "threw \(error)")
         }
+        if !path.hasPrefix("/") { try? FileManager.default.removeItem(at: url) }
         print("CHECK \(name) DONE failures=\(failures)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -108,6 +112,28 @@ enum PipelineCheck {
         let fixed = service.apply(gain, to: dark, using: context)
         let got = rgb(fixed, 0.5, 0.5), want = rgb(bright, 0.5, 0.5)
         expect(zip(got, want).allSatisfy { abs($0 - $1) <= 2 }, "exposure match \(got) vs \(want)")
+    }
+
+    /// a frame shifted by a known amount lines back up, and a bogus shift is refused.
+    private static func checkKnownShift(_ expect: (Bool, String) -> Void) {
+        let service = RegistrationService(), context = CIContext()
+        let noise = CIFilter(name: "CIRandomGenerator")!.outputImage!
+            .transformed(by: CGAffineTransform(scaleX: 9, y: 9))
+            .applyingFilter("CIColorMatrix", parameters: ["inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
+        func frame(shiftedBy dx: CGFloat, _ dy: CGFloat) -> CVPixelBuffer {
+            let buffer = CVPixelBuffer.bgra(width: 720, height: 540)!
+            context.render(noise.transformed(by: CGAffineTransform(translationX: dx - 200, y: dy - 200)), to: buffer)
+            return buffer
+        }
+        let reference = frame(shiftedBy: 0, 0), moved = frame(shiftedBy: 23, -11)
+        let transform = service.transforms(for: [moved, reference], reference: 1)[0]
+        let fixed = service.apply(transform, to: moved, using: context)
+        var off = 0
+        for x in [0.3, 0.45, 0.6, 0.7] { for y in [0.3, 0.45, 0.6, 0.7] {
+            off = max(off, zip(rgb(fixed, x, y), rgb(reference, x, y)).map { abs($0 - $1) }.max()!)
+        } }
+        expect(off <= 4, "known shift is undone: \(transform), max diff \(off)")
+        expect(!service.improvesMatch(dx: 0, dy: -200, moving: reference, reference: reference), "bogus shift refused")
     }
 
     /// black + white in linear light is 188, not 128. Lighten is 255, darken is 0.

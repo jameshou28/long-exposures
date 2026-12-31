@@ -47,10 +47,44 @@ nonisolated struct RegistrationService: Sendable {
         else { return .identity }
 
         let t = observation.alignmentTransform
-        guard t.tx.isFinite, t.ty.isFinite else { return .identity }
+        guard t.tx.isFinite, t.ty.isFinite,
+              improvesMatch(dx: Int(t.tx.rounded()), dy: Int(t.ty.rounded()), moving: moving, reference: reference)
+        else { return .identity }
 
         let width = CGFloat(CVPixelBufferGetWidth(moving))
         return .translation(dx: t.tx, dy: t.ty, measuredWidth: width)
+    }
+
+    /// Vision now and then reports a huge, wrong shift with full confidence, and one
+    /// such frame ruins a blend. A real shift brings the frame closer to the reference.
+    func improvesMatch(dx: Int, dy: Int, moving: CVPixelBuffer, reference: CVPixelBuffer) -> Bool {
+        if dx == 0, dy == 0 { return true }
+        let width = CVPixelBufferGetWidth(reference), height = CVPixelBufferGetHeight(reference)
+        guard width == CVPixelBufferGetWidth(moving), height == CVPixelBufferGetHeight(moving),
+              abs(dx) < width / 2, abs(dy) < height / 2 else { return false }
+
+        CVPixelBufferLockBaseAddress(moving, .readOnly)
+        CVPixelBufferLockBaseAddress(reference, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(reference, .readOnly)
+            CVPixelBufferUnlockBaseAddress(moving, .readOnly)
+        }
+        guard let movingBase = CVPixelBufferGetBaseAddress(moving)?.assumingMemoryBound(to: UInt8.self),
+              let referenceBase = CVPixelBufferGetBaseAddress(reference)?.assumingMemoryBound(to: UInt8.self)
+        else { return false }
+        let movingRow = CVPixelBufferGetBytesPerRow(moving)
+        let referenceRow = CVPixelBufferGetBytesPerRow(reference)
+
+        // compare green over the area both versions cover. dy is y-up, rows go down.
+        var shifted = 0, unshifted = 0
+        for y in stride(from: max(0, -dy), to: min(height, height - dy), by: 4) {
+            for x in stride(from: max(0, dx), to: min(width, width + dx), by: 4) {
+                let target = Int(referenceBase[y * referenceRow + x * 4 + 1])
+                shifted += abs(target - Int(movingBase[(y + dy) * movingRow + (x - dx) * 4 + 1]))
+                unshifted += abs(target - Int(movingBase[y * movingRow + x * 4 + 1]))
+            }
+        }
+        return shifted < unshifted
     }
 
     /// applies a frame's transform to a buffer
