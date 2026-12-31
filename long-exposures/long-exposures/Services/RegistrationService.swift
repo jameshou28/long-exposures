@@ -63,9 +63,11 @@ nonisolated struct RegistrationService: Sendable {
         let offset = CGAffineTransform(translationX: dx * scale, y: dy * scale)
 
         let source = CIImage(cvPixelBuffer: buffer)
+        // extend the edges first: shifting by a fraction of a pixel would otherwise
+        // leave see-through edge pixels, and those are what gets stretched inward
         let aligned = source
-            .transformed(by: offset)
             .clampedToExtent()
+            .transformed(by: offset)
             .cropped(to: source.extent)
 
         guard let output = CVPixelBuffer.bgra(width: width, height: height) else { return buffer }
