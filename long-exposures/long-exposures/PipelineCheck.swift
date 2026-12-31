@@ -1,0 +1,213 @@
+//
+//  PipelineCheck.swift
+//  long-exposures
+//
+//  Debug-only end-to-end check: import, preview, export and video for one clip.
+//    simctl launch --console <device> com.jameshou.longexposures --check <clip path>
+//
+
+#if DEBUG
+import CoreImage
+import CoreVideo
+import UIKit
+
+@MainActor
+enum PipelineCheck {
+
+    static func runIfRequested() async {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--check"), flag + 1 < arguments.count else { return }
+        setbuf(stdout, nil)
+        let path = arguments[flag + 1]
+        let url = path.hasPrefix("/") ? URL(fileURLWithPath: path)
+            : URL.documentsDirectory.appendingPathComponent(path)
+        let name = url.deletingPathExtension().lastPathComponent
+        var failures = 0
+        func expect(_ ok: Bool, _ what: String) {
+            if !ok { failures += 1 }
+            print("CHECK \(name) \(ok ? "ok  " : "FAIL") \(what)")
+        }
+
+        let monitor = Monitor()
+        do {
+            try checkKnownBlend(expect)
+            try await checkKnownBlendGPU(expect)
+
+            var clock = Date()
+            func lap() -> String { defer { clock = Date() }; return String(format: "%.2fs", Date().timeIntervalSince(clock)) }
+
+            let info = try await ImportService().info(for: url)
+            let clip = try await ImportService().importClip(from: url)
+            print("CHECK \(name) import stall \(String(format: "%.2fs", monitor.takeStall()))")
+            print("CHECK \(name) import \(lap()) frames=\(clip.times.count) of ~\(info.estimatedFrames) mem=\(monitor.now)MB")
+            expect((1...ImportService.maxFrames).contains(clip.times.count), "frame count within cap")
+            expect(info.estimatedFrames > ImportService.maxFrames || abs(clip.times.count - info.estimatedFrames) <= 1,
+                   "short clips keep every frame")
+            expect(zip(clip.times, clip.times.dropFirst()).allSatisfy { $0 < $1 }, "timestamps increase")
+
+            let store = FrameStore()
+            store.ingest(clip)
+            print("CHECK \(name) corners tl=\(rgb(clip.previews[0], 0.05, 0.05)) tr=\(rgb(clip.previews[0], 0.95, 0.05)) bl=\(rgb(clip.previews[0], 0.05, 0.95)) br=\(rgb(clip.previews[0], 0.95, 0.95)) size=\(CVPixelBufferGetWidth(clip.previews[0]))x\(CVPixelBufferGetHeight(clip.previews[0]))")
+
+            // the frames exported must be the frames previewed
+            let last = clip.times.count - 1
+            let part = (last / 3)...(last / 3 + min(4, last - last / 3))
+            let previews = await store.previewStream(for: part)
+            let fulls = try await store.fullResolutionStream(for: part, longEdgeCap: ImportService.previewLongEdge)
+            var worst = 0, compared = 0
+            while let a = try previews.next(), let b = try fulls.next() {
+                worst = max(worst, difference(a, b)); compared += 1
+            }
+            expect(compared == part.count && worst <= 3, "export re-reads the previewed frames (max diff \(worst), \(compared) compared)")
+
+            _ = monitor.takeStall() // the comparison above decodes on the main thread; the app never does
+            var worstStall = 0.0
+            for allOn in [false, true] {
+                store.setRegistration(enabled: allOn)
+                store.setNormalization(enabled: allOn)
+                store.setInterpolation(enabled: allOn)
+                let settings = AppSettings(defaults: UserDefaults(suiteName: "pipeline-check")!)
+                settings.defaultResolution = .full
+                clock = Date()
+                let library = LibraryStore()
+                let model = EditorViewModel(frameStore: store, engine: try BlendEngine(), library: library, settings: settings)
+                while model.previewImage == nil, model.previewError == nil { try await Task.sleep(for: .milliseconds(5)) }
+                let label = allOn ? "all-on" : "plain"
+                print("CHECK \(name) \(label) preview \(lap()) mem=\(monitor.now)MB")
+                expect(model.previewError == nil, "\(label) preview")
+
+                let image = try await model.renderFinal()
+                print("CHECK \(name) \(label) export \(image.width)x\(image.height) \(lap()) mem=\(monitor.now)MB")
+                if let preview = model.previewImage?.cgImage {
+                    let d = difference(preview, image)
+                    expect(d <= 6, "\(label) export looks like the preview (mean diff \(d))")
+                }
+                await model.exportVideo()
+                let size = model.videoURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
+                print("CHECK \(name) \(label) video \(lap()) \(size / 1000)KB mem=\(monitor.now)MB")
+                expect(clip.times.count < 2 || size > 1000, "\(label) build-up video")
+                model.close()
+                let stall = monitor.takeStall()
+                print("CHECK \(name) \(label) longest main-thread stall \(String(format: "%.2fs", stall))")
+                worstStall = max(worstStall, stall)
+            }
+            expect(monitor.peak < 800, "peak memory \(monitor.peak)MB under 800MB")
+            expect(worstStall < 0.25, "main thread stays responsive")
+        } catch {
+            expect(false, "threw \(error)")
+        }
+        print("CHECK \(name) DONE failures=\(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    /// exposure matching: a frame at half the light should come back equal to the reference.
+    private static func checkKnownBlend(_ expect: (Bool, String) -> Void) throws {
+        let context = CIContext(), service = NormalizationService()
+        let bright = solid(188), dark = solid(148) // 0.503 and 0.296 linear
+        let gain = service.gain(from: linear(148), to: linear(188))
+        let fixed = service.apply(gain, to: dark, using: context)
+        let got = rgb(fixed, 0.5, 0.5), want = rgb(bright, 0.5, 0.5)
+        expect(zip(got, want).allSatisfy { abs($0 - $1) <= 2 }, "exposure match \(got) vs \(want)")
+    }
+
+    /// black + white in linear light is 188, not 128. Lighten is 255, darken is 0.
+    private static func checkKnownBlendGPU(_ expect: (Bool, String) -> Void) async throws {
+        let engine = try BlendEngine()
+        var frames = [solid(0), solid(255)]
+        let stream = FrameStream { frames.isEmpty ? nil : frames.removeFirst() }
+        let totals = try await engine.accumulate(BlendFeed(stream: stream, interpolation: nil))
+        for (bias, want) in [(Float(0), 188), (1, 255), (-1, 0)] {
+            let image = try await engine.resolve(totals, bias: bias)
+            let got = pixels(image, width: 1, height: 1)[0]
+            expect(abs(Int(got) - want) <= 1, "blend bias \(bias) gives \(got), want \(want)")
+        }
+    }
+
+    // MARK: helpers
+
+    private static func linear(_ v: Int) -> SIMD3<Float> {
+        SIMD3(repeating: pow((Float(v) / 255 + 0.055) / 1.055, 2.4))
+    }
+
+    private static func solid(_ value: UInt8) -> CVPixelBuffer {
+        let buffer = CVPixelBuffer.bgra(width: 64, height: 64)!
+        CVPixelBufferLockBaseAddress(buffer, [])
+        var bgra = [value, value, value, 255]
+        memset_pattern4(CVPixelBufferGetBaseAddress(buffer)!, &bgra, CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
+    private static func rgb(_ buffer: CVPixelBuffer, _ x: Double, _ y: Double) -> [Int] {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = Int(y * Double(CVPixelBufferGetHeight(buffer))) * CVPixelBufferGetBytesPerRow(buffer)
+        let column = Int(x * Double(CVPixelBufferGetWidth(buffer))) * 4
+        let p = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: row + column).assumingMemoryBound(to: UInt8.self)
+        return [Int(p[2]), Int(p[1]), Int(p[0])]
+    }
+
+    /// largest difference over a grid of points
+    private static func difference(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Int {
+        var worst = 0
+        for x in stride(from: 0.05, to: 1, by: 0.1) {
+            for y in stride(from: 0.05, to: 1, by: 0.1) {
+                worst = max(worst, zip(rgb(a, x, y), rgb(b, x, y)).map { abs($0 - $1) }.max()!)
+            }
+        }
+        return worst
+    }
+
+    private static func pixels(_ image: CGImage, width: Int, height: Int) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return data
+    }
+
+    /// mean difference once both are shrunk to the same small size
+    private static func difference(_ a: CGImage, _ b: CGImage) -> Int {
+        let (p, q) = (pixels(a, width: 48, height: 48), pixels(b, width: 48, height: 48))
+        return zip(p, q).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } / p.count
+    }
+
+    /// samples memory off the main thread, and how long the main thread goes quiet.
+    private nonisolated final class Monitor: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _peak = 0
+        private var _stall = 0.0
+        private var beat = Date()
+
+        var peak: Int { lock.withLock { _peak } }
+        func takeStall() -> Double { lock.withLock { defer { _stall = 0; beat = Date() }; return _stall } }
+        var now: Int { Self.footprint() }
+
+        init() {
+            Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [self] _ in
+                lock.withLock { _stall = max(_stall, Date().timeIntervalSince(beat)); beat = Date() }
+            }
+            Thread.detachNewThread { [self] in
+                while true {
+                    let value = Self.footprint()
+                    lock.withLock { _peak = max(_peak, value) }
+                    usleep(5000)
+                }
+            }
+        }
+
+        private static func footprint() -> Int {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            return result == KERN_SUCCESS ? Int(info.phys_footprint / 1_000_000) : 0
+        }
+    }
+}
+#endif
