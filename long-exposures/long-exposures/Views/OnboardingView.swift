@@ -2,9 +2,8 @@
 //  OnboardingView.swift
 //  long-exposures
 //
-//  A short first-launch intro explaining the concept — pick a clip, drag
-//  to choose which frames blend, and the blend modes. Shown once (gated on
-//  AppSettings.hasSeenOnboarding); re-openable from Settings.
+//  A short first-launch intro. Shown once (gated on AppSettings.hasSeenOnboarding);
+//  re-openable from Settings.
 //
 
 import SwiftUI
@@ -15,75 +14,107 @@ struct OnboardingView: View {
     let onFinish: () -> Void
 
     @State private var page = 0
+    @State private var start = 2
+    @State private var end = 9
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let pages: [Page] = [
-        Page(icon: "camera.aperture",
-             title: "Make a long exposure",
-             body: "Blend the frames of a Live Photo or video into one image — smooth water, light trails, motion blur. All on your device."),
-        Page(icon: "slider.horizontal.below.rectangle",
-             title: "You pick the frames",
-             body: "Drag the timeline handles to choose exactly which frames blend together. The preview updates as you go."),
-        Page(icon: "square.stack.3d.up",
-             title: "Choose how they blend",
-             body: "Average for motion blur, Lighten for light trails, Darken for the opposite. Then save or share your result.")
-    ]
+    private static let pageCount = 3
+    private static let stripFrames: [UIImage] = {
+        guard let strip = UIImage(resource: .sampleStrip).cgImage else { return [] }
+        let width = strip.width / 12
+        return (0..<12).compactMap {
+            strip.cropping(to: CGRect(x: $0 * width, y: 0, width: width, height: strip.height)).map(UIImage.init)
+        }
+    }()
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button("Skip") { onFinish() }
-                    .font(.subheadline)
-                    .padding()
+                Button("Skip", action: onFinish)
+                    .foregroundStyle(Theme.inkMuted)
+                    .frame(minWidth: 44, minHeight: 44)
             }
+            .padding(.horizontal, 20)
 
             TabView(selection: $page) {
-                ForEach(pages.indices, id: \.self) { index in
-                    card(pages[index]).tag(index)
+                card("Make a long exposure",
+                     "Lapse blends the frames of a Live Photo or video into one photo. It all happens on your phone.") {
+                    picture(.sampleNight)
+                }
+                .tag(0)
+                card("You pick the frames",
+                     "Drag the handles to choose which frames go in. Try it here.") {
+                    VStack(spacing: 20) {
+                        TimelineStrip(thumbnails: Self.stripFrames, count: 12,
+                                      selectionStart: $start, selectionEnd: $end)
+                        Text("\(end - start + 1) of 12 frames")
+                            .font(.title3.monospacedDigit())
+                            .foregroundStyle(Theme.inkMuted)
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .tag(1)
+                card("Choose the blend",
+                     "The same clip three ways. Average blurs motion, Lighten keeps bright things, Darken keeps dark ones.") {
+                    HStack(alignment: .top, spacing: 2) {
+                        labelled("Darken", .sampleDarken)
+                        labelled("Average", .sampleAverage)
+                        labelled("Lighten", .sampleLighten)
+                    }
+                }
+                .tag(2)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+
+            HStack(spacing: 6) {
+                ForEach(0..<Self.pageCount, id: \.self) { index in
+                    Capsule()
+                        .fill(index == page ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.line))
+                        .frame(width: 24, height: 3)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
+            .padding(.vertical, 16)
+            .accessibilityElement()
+            .accessibilityLabel("Page \(page + 1) of \(Self.pageCount)")
 
-            Button {
-                if page < pages.count - 1 {
-                    withAnimation { page += 1 }
+            Button(page < Self.pageCount - 1 ? "Next" : "Get started") {
+                if page < Self.pageCount - 1 {
+                    withAnimation(reduceMotion ? nil : .default) { page += 1 }
                 } else {
                     onFinish()
                 }
-            } label: {
-                Text(page < pages.count - 1 ? "Next" : "Get Started")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(.tint, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
             }
-            .padding(.horizontal, 40)
-            .padding(.bottom, 24)
+            .buttonStyle(PrimaryButtonStyle())
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+        }
+        .foregroundStyle(Theme.ink)
+        .background(Theme.base)
+    }
+
+    private func card(_ title: String, _ text: String, @ViewBuilder visual: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            visual().frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.title.weight(.bold))
+                Text(text).foregroundStyle(Theme.inkMuted).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20)
         }
     }
 
-    private func card(_ page: Page) -> some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Image(systemName: page.icon)
-                .font(.system(size: 64))
-                .foregroundStyle(.tint)
-            Text(page.title)
-                .font(.title.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(page.body)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Spacer()
-        }
+    private func picture(_ resource: ImageResource) -> some View {
+        Color.clear
+            .overlay { Image(resource).resizable().scaledToFill() }
+            .clipped()
+            .accessibilityHidden(true)
     }
 
-    private struct Page {
-        let icon: String
-        let title: String
-        let body: String
+    private func labelled(_ title: String, _ resource: ImageResource) -> some View {
+        VStack(spacing: 10) {
+            picture(resource).aspectRatio(0.5, contentMode: .fit)
+            Text(title).font(.subheadline.weight(.medium))
+        }
     }
 }
