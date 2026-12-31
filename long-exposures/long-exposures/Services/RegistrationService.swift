@@ -68,35 +68,14 @@ nonisolated struct RegistrationService: Sendable {
             .clampedToExtent()
             .cropped(to: source.extent)
 
-        guard let output = makeBuffer(width: width, height: height) else { return buffer }
+        guard let output = CVPixelBuffer.bgra(width: width, height: height) else { return buffer }
         context.render(aligned, to: output, bounds: source.extent, colorSpace: CGColorSpaceCreateDeviceRGB())
         return output
     }
-    func alignedSlice(of source: [CVPixelBuffer], range: ClosedRange<Int>,
-                      transforms: [FrameTransform], context: CIContext) async -> [CVPixelBuffer] {
-        let box = PixelBufferBox(buffers: source)
-        return await Task.detached(priority: .userInitiated) {
-            PixelBufferBox(buffers: range.map { i in
-                self.apply(transforms[i], to: box.buffers[i], using: context)
-            })
-        }.value.buffers
-    }
-
     func transformsOffActor(for frames: [CVPixelBuffer], reference: Int) async -> [FrameTransform] {
         let box = PixelBufferBox(buffers: frames)
         return await Task.detached(priority: .userInitiated) {
             self.transforms(for: box.buffers, reference: reference)
         }.value
-    }
-
-    private func makeBuffer(width: Int, height: Int) -> CVPixelBuffer? {
-        var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        return output
     }
 }

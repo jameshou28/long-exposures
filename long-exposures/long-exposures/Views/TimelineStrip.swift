@@ -11,22 +11,26 @@ import SwiftUI
 
 struct TimelineStrip: View {
 
+    /// evenly spaced pictures; independent of how many positions there are
     let thumbnails: [UIImage]
+    let count: Int
     @Binding var selectionStart: Int
     @Binding var selectionEnd: Int
+    /// what VoiceOver reads for a position
+    var valueLabel: (Int) -> String = { "Frame \($0 + 1)" }
 
     private let thumbHeight: CGFloat = 56
     private let handleWidth: CGFloat = 14
 
     var body: some View {
         GeometryReader { geo in
-            let count = max(thumbnails.count, 1)
+            let count = max(count, 1)
             let slotWidth = geo.size.width / CGFloat(count)
             let lower = CGFloat(min(selectionStart, selectionEnd))
             let upper = CGFloat(max(selectionStart, selectionEnd))
 
             ZStack(alignment: .leading) {
-                thumbnailRow(slotWidth: slotWidth)
+                thumbnailRow(width: geo.size.width / CGFloat(max(thumbnails.count, 1)))
                 dimming(lower: lower, upper: upper, slotWidth: slotWidth, height: geo.size.height)
                 selectionBorder(lower: lower, upper: upper, slotWidth: slotWidth, height: geo.size.height)
 
@@ -37,13 +41,13 @@ struct TimelineStrip: View {
         .frame(height: thumbHeight)
     }
 
-    private func thumbnailRow(slotWidth: CGFloat) -> some View {
+    private func thumbnailRow(width: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(thumbnails.enumerated()), id: \.offset) { _, image in
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: slotWidth, height: thumbHeight)
+                    .frame(width: width, height: thumbHeight)
                     .clipped()
             }
         }
@@ -101,7 +105,7 @@ struct TimelineStrip: View {
             )
             .accessibilityElement()
             .accessibilityLabel(isStart ? "Range start" : "Range end")
-            .accessibilityValue("Frame \(index + 1) of \(count)")
+            .accessibilityValue(valueLabel(index))
             .accessibilityAdjustableAction { direction in
                 let delta = direction == .increment ? 1 : -1
                 let next = min(max(index + delta, 0), count - 1)

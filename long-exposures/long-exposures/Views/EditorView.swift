@@ -68,7 +68,7 @@ struct EditorView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                .disabled(model.isExporting || model.isExportingVideo)
+                .disabled(model.isExporting)
 
                 Button {
                     Task { await model.exportVideo() }
@@ -77,15 +77,13 @@ struct EditorView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.isExporting || model.isExportingVideo)
+                .disabled(model.isExporting)
 
-                if model.isExportingVideo {
-                    ProgressView(value: model.videoProgress)
-                } else if model.isExporting {
-                    ProgressView()
+                if model.isExporting {
+                    ProgressView(value: model.exportProgress)
                 }
 
-                if model.videoURL != nil && !model.isExportingVideo {
+                if model.videoURL != nil {
                     HStack(spacing: 12) {
                         Button {
                             Task { await model.saveVideoToPhotos() }
@@ -116,7 +114,7 @@ struct EditorView: View {
         } label: {
             Text("Export")
                 .font(.headline)
-                .foregroundStyle(.black)
+                .foregroundStyle(.primary)
         }
         .sheet(isPresented: $isSharingVideo) {
             if let url = model.videoURL { ShareSheet(items: [url]) }
@@ -142,7 +140,7 @@ struct EditorView: View {
                 ProgressView()
                     .tint(.white)
             }
-            if model.isBlending || model.isComputingFlow {
+            if model.isBlending {
                 ProgressView()
                     .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -200,7 +198,7 @@ struct EditorView: View {
             HStack(spacing: 8) {
                 Text("Adjustments")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.primary)
                 if !adjustmentsExpanded {
                     if model.flowUnavailable {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -227,7 +225,6 @@ struct EditorView: View {
                            isWarning: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Toggle(isOn: isOn) { Text(title) }
-                .disabled(model.isRegistering)
             Text(caption)
                 .font(.caption)
                 .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
@@ -259,6 +256,7 @@ struct EditorView: View {
         VStack(spacing: 8) {
             TimelineStrip(
                 thumbnails: model.thumbnails,
+                count: model.frameCount,
                 selectionStart: $model.selectionStart,
                 selectionEnd: $model.selectionEnd
             )

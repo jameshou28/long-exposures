@@ -10,7 +10,6 @@ import AVFoundation
 import CoreVideo
 import CoreGraphics
 import CoreImage
-import simd
 
 enum VideoExportError: LocalizedError {
     case writerSetupFailed
@@ -30,105 +29,57 @@ enum VideoExportError: LocalizedError {
     }
 }
 
-final class BuildUpVideoRenderer: @unchecked Sendable {
+/// Produces the growing composite for each video frame from a single pass over the clip.
+actor BuildUpVideoRenderer {
 
     private let engine: BlendEngine
-    private let frames: [CVPixelBuffer]
-    private let interpolation: BlendInterpolation?
+    private let feed: BlendFeed
     private let bias: Float
-    private let accumulator: BlendAccumulator
-
-    let indices: [Int]
-    let size: CGSize
-
-    private var accumulatedUpTo = -1
+    private var accumulator: BlendAccumulator?
     private var lastComposite: CGImage?
 
-    init?(engine: BlendEngine, frames: [CVPixelBuffer], interpolation: BlendInterpolation?,
-          bias: Float, longEdgeCap: CGFloat, ciContext: CIContext,
-          maxBodyFrames: Int) throws {
-        guard frames.count >= 2, let first = frames.first else { return nil }
+    /// how many source frames are blended at each step of the video body.
+    nonisolated let steps: [Int]
 
-        let size = Self.cappedEvenSize(of: first, longEdgeCap: longEdgeCap)
-        let scaled = frames.map { Self.downsample($0, to: size, using: ciContext) }
-
-        let n = scaled.count
-        let stride = max(1, Int((Double(n) / Double(maxBodyFrames)).rounded(.up)))
-        var indices = Swift.stride(from: stride, to: n, by: stride).map { $0 }
-        if indices.last != n - 1 { indices.append(n - 1) } 
-
+    init(engine: BlendEngine, feed: BlendFeed, frameCount: Int, bias: Float, maxBodyFrames: Int) {
         self.engine = engine
-        self.frames = scaled
-        self.interpolation = interpolation
+        self.feed = feed
         self.bias = bias
-        self.size = size
-        self.indices = indices
-        self.accumulator = try engine.makeAccumulator(width: Int(size.width), height: Int(size.height))
+        let stride = max(1, Int((Double(frameCount) / Double(maxBodyFrames)).rounded(.up)))
+        var steps = Array(Swift.stride(from: stride, through: frameCount, by: stride))
+        if steps.last != frameCount { steps.append(frameCount) }
+        self.steps = steps
     }
 
-    func composite(at videoIndex: Int) throws -> CGImage {
-        let target = indices[min(videoIndex, indices.count - 1)]
-        if accumulatedUpTo >= target, let lastComposite { return lastComposite }
+    /// composites must be asked for in order; past the last step the final one is held.
+    func composite(at videoIndex: Int) async throws -> CGImage {
+        let target = steps[min(videoIndex, steps.count - 1)]
+        if let accumulator, accumulator.frameCount >= target, let lastComposite { return lastComposite }
 
-        while accumulatedUpTo < target {
-            let i = accumulatedUpTo + 1
-            let next = i + 1 < frames.count ? frames[i + 1] : nil
-            let flow = interpolation.flatMap { i < $0.flows.count ? $0.flows[i] : nil }
-            let shakeDelta = interpolation.flatMap {
-                i < $0.shakeDeltas.count ? $0.shakeDeltas[i] : nil
-            } ?? .zero
-            try engine.accumulate(frames[i], next: next, flow: flow,
-                                  shakeDelta: shakeDelta, into: accumulator)
-            accumulatedUpTo = i
+        while (accumulator?.frameCount ?? 0) < target {
+            guard let next = try await engine.advance(accumulator, with: feed) else { break }
+            accumulator = next
         }
-
-        let image = try engine.resolve(accumulator, bias: bias)
+        guard let accumulator else { throw BlendError.noFrames }
+        let image = try await engine.resolve(accumulator, bias: bias)
         lastComposite = image
         return image
-    }
-
-    private static func cappedEvenSize(of buffer: CVPixelBuffer, longEdgeCap: CGFloat) -> CGSize {
-        let width = CGFloat(CVPixelBufferGetWidth(buffer))
-        let height = CGFloat(CVPixelBufferGetHeight(buffer))
-        let scale = min(1.0, longEdgeCap / max(width, height))
-        
-        func even(_ v: CGFloat) -> Int { let i = max(2, Int(v * scale)); return i - (i & 1) }
-        return CGSize(width: even(width), height: even(height))
-    }
-
-    private static func downsample(_ buffer: CVPixelBuffer, to size: CGSize,
-                                   using ciContext: CIContext) -> CVPixelBuffer {
-        let width = Int(size.width)
-        let height = Int(size.height)
-        var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        guard let target = output else { return buffer }
-        let sx = size.width / CGFloat(CVPixelBufferGetWidth(buffer))
-        let sy = size.height / CGFloat(CVPixelBufferGetHeight(buffer))
-        let ci = CIImage(cvPixelBuffer: buffer)
-            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-        ciContext.render(ci, to: target)
-        return target
     }
 }
 
 struct VideoExportService {
-    func encode(totalFrames: Int, size: CGSize, fps: Int,
-                frameProvider: @escaping @Sendable (Int) throws -> CGImage,
+    func encode(totalFrames: Int, fps: Int,
+                frameProvider: @escaping @Sendable (Int) async throws -> CGImage,
                 onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
 
-        let width = Int(size.width)
-        let height = Int(size.height)
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("buildup-\(UUID().uuidString).mov")
 
         return try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: outputURL) 
+            let first = try await frameProvider(0)
+            // h264 needs even dimensions
+            let width = max(2, first.width & ~1)
+            let height = max(2, first.height & ~1)
 
             guard let writer = try? AVAssetWriter(outputURL: outputURL, fileType: .mov) else {
                 throw VideoExportError.writerSetupFailed
@@ -177,7 +128,7 @@ struct VideoExportService {
             }
 
             for i in 0..<totalFrames {
-                let image = try frameProvider(i)
+                let image = i == 0 ? first : try await frameProvider(i)
                 while !input.isReadyForMoreMediaData {
                     try await Task.sleep(for: .milliseconds(5))
                 }

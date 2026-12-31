@@ -27,6 +27,17 @@ static inline float3 linear_to_srgb3(float3 c) {
     return float3(linear_to_srgb(c.r), linear_to_srgb(c.g), linear_to_srgb(c.b));
 }
 
+kernel void clearAccumulators(texture2d<float, access::write> minTex [[texture(0)]],
+                              texture2d<float, access::write> maxTex [[texture(1)]],
+                              texture2d<float, access::write> sumTex [[texture(2)]],
+                              uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= sumTex.get_width() || gid.y >= sumTex.get_height()) { return; }
+    minTex.write(float4(1.0f), gid); // linear light never exceeds 1
+    maxTex.write(float4(0.0f), gid);
+    sumTex.write(float4(0.0f), gid);
+}
+
 kernel void accumulate(texture2d<float, access::read>        frame  [[texture(0)]],
                        texture2d<float, access::read_write>  minTex [[texture(1)]],
                        texture2d<float, access::read_write>  maxTex [[texture(2)]],

@@ -6,8 +6,6 @@
 //
 
 import SwiftUI
-import Photos
-import CoreVideo
 import AVFoundation
 
 struct ContentView: View {
@@ -22,8 +20,11 @@ struct ContentView: View {
     @State private var isSettingsPresented = false
     @State private var isOnboardingPresented = false
     @State private var primingFor: PermissionPriming.Kind?
-    @State private var statusMessage = "Pick a Live Photo or video, or capture one to begin."
-    @State private var isWorking = false
+    @State private var statusMessage = Self.idleMessage
+    @State private var pendingClip: PendingClip?
+    @State private var importTask: Task<Void, Never>?
+    @State private var importProgress: Double?
+    private var isWorking: Bool { importTask != nil }
 
     private let importService = ImportService()
 
@@ -32,6 +33,14 @@ struct ContentView: View {
             Group {
                 if let editorModel {
                     EditorView(model: editorModel)
+                } else if let pendingClip {
+                    TrimView(clip: pendingClip) {
+                        ImportService.removeTempFile(pendingClip.url)
+                        self.pendingClip = nil
+                    } onUse: { seconds in
+                        self.pendingClip = nil
+                        decode(pendingClip.url, seconds: seconds)
+                    }
                 } else {
                     landing
                 }
@@ -65,14 +74,12 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $isPickerPresented) {
-            LivePhotoPicker { item in
+            LivePhotoPicker { provider in
                 isPickerPresented = false
-                guard let item else {
-                    statusMessage = "Nothing selected."
-                    return
-                }
-                Task { await handlePicked(item) }
+                guard let provider else { return }
+                load { try await LivePhotoPicker.loadClip(from: provider) }
             }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $isLibraryPresented) {
             NavigationStack {
@@ -85,8 +92,12 @@ struct ContentView: View {
             }
         }
         .fullScreenCover(isPresented: $isCapturePresented) {
-            CaptureView { frames in
-                Task { await handleCapturedFrames(frames) }
+            CaptureView { url in
+                guard let url else {
+                    statusMessage = "Nothing was recorded. Try holding on for a moment longer."
+                    return
+                }
+                load { url }
             }
         }
         .sheet(isPresented: $isSettingsPresented) {
@@ -105,7 +116,7 @@ struct ContentView: View {
         .sheet(item: $primingFor) { kind in
             PermissionPriming(kind: kind) {
                 primingFor = nil
-                Task { await proceedAfterPriming(kind) }
+                Task { await requestAndCapture() }
             } onCancel: {
                 primingFor = nil
             }
@@ -134,10 +145,17 @@ struct ContentView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal)
-            if isWorking { ProgressView() }
+            if isWorking {
+                if let importProgress {
+                    ProgressView(value: importProgress).padding(.horizontal, 40)
+                } else {
+                    ProgressView()
+                }
+                Button("Cancel") { importTask?.cancel() }
+            }
             VStack(spacing: 12) {
                 Button {
-                    Task { await beginPick() }
+                    isPickerPresented = true
                 } label: {
                     Text("Pick Live Photo or Video")
                         .font(.headline)
@@ -163,18 +181,13 @@ struct ContentView: View {
         .padding()
     }
 
+    private static let idleMessage = "Pick a Live Photo or video, or capture one to begin."
+
     private func returnToLanding() {
+        editorModel?.close()
         editorModel = nil
         frameStore.clear()
-        statusMessage = "Pick a Live Photo or video, or capture one to begin"
-    }
-
-    private func beginPick() async {
-        if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
-            primingFor = .photos
-            return
-        }
-        await requestAndPick()
+        statusMessage = Self.idleMessage
     }
 
     private func beginCapture() async {
@@ -183,24 +196,6 @@ struct ContentView: View {
             return
         }
         await requestAndCapture()
-    }
-
-    private func proceedAfterPriming(_ kind: PermissionPriming.Kind) async {
-        switch kind {
-        case .photos: await requestAndPick()
-        case .camera: await requestAndCapture()
-        }
-    }
-
-    private func requestAndPick() async {
-        let status = await ImportService.requestAuthorization()
-        guard status == .authorized || status == .limited else {
-            statusMessage = "Photo library access denied. Enable it in Settings."
-            editorModel = nil
-            return
-        }
-        statusMessage = "Opening picker…"
-        isPickerPresented = true
     }
 
     private func requestAndCapture() async {
@@ -212,53 +207,63 @@ struct ContentView: View {
         isCapturePresented = true
     }
 
-    private func handleCapturedFrames(_ frames: [CVPixelBuffer]) async {
-        isWorking = true
-        defer { isWorking = false }
-        guard !frames.isEmpty else {
-            statusMessage = "No frames were captured. Try recording for a moment longer."
-            return
-        }
-        do {
-            frameStore.ingest(frames: frames)
-            editorModel = try makeEditor()
-        } catch {
-            statusMessage = "Failed: \(error.localizedDescription)"
-            editorModel = nil
+    // MARK: import
+
+    /// gets a clip onto disk, then trims or decodes it.
+    private func load(_ fetch: @escaping () async throws -> URL) {
+        runImport("Loading clip…") {
+            let url = try await fetch()
+            do {
+                try Task.checkCancellation()
+                let info = try await importService.info(for: url)
+                if info.needsTrim {
+                    pendingClip = PendingClip(url: url, info: info)
+                } else {
+                    try await openEditor(url, seconds: nil)
+                }
+            } catch {
+                ImportService.removeTempFile(url)
+                throw error
+            }
         }
     }
 
-    private func makeEditor() throws -> EditorViewModel {
+    private func decode(_ url: URL, seconds: ClosedRange<Double>) {
+        runImport("Reading frames…") {
+            do {
+                try await openEditor(url, seconds: seconds)
+            } catch {
+                ImportService.removeTempFile(url)
+                throw error
+            }
+        }
+    }
+
+    private func openEditor(_ url: URL, seconds: ClosedRange<Double>?) async throws {
+        statusMessage = "Reading frames…"
+        let clip = try await importService.importClip(from: url, seconds: seconds) { fraction in
+            Task { @MainActor in if importTask != nil { importProgress = fraction } }
+        }
         let engine = try BlendEngine()
-        let model = EditorViewModel(frameStore: frameStore, engine: engine, library: library, settings: settings)
-        model.load()
-        return model
+        frameStore.ingest(clip)
+        editorModel = EditorViewModel(frameStore: frameStore, engine: engine,
+                                      library: library, settings: settings)
     }
 
-    private func handlePicked(_ item: PickedItem) async {
-        isWorking = true
-        defer { isWorking = false }
-
-        statusMessage = "Decoding frames…"
-        do {
-            let frames: [CVPixelBuffer]
-            switch item {
-            case .livePhoto(let identifier):
-                let asset = try importService.asset(forLocalIdentifier: identifier)
-                frames = try await importService.extractFrames(from: asset)
-            case .video(let url):
-                defer { ImportService.removeTempFile(url) }
-                frames = try await importService.extractFrames(from: url)
+    private func runImport(_ message: String, _ work: @escaping () async throws -> Void) {
+        guard importTask == nil else { return }
+        statusMessage = message
+        importTask = Task {
+            do {
+                try await work()
+                statusMessage = Self.idleMessage
+            } catch is CancellationError {
+                statusMessage = Self.idleMessage
+            } catch {
+                statusMessage = error.localizedDescription
             }
-            guard !frames.isEmpty else {
-                statusMessage = "No frames could be decoded from that item."
-                return
-            }
-            frameStore.ingest(frames: frames)
-            editorModel = try makeEditor()
-        } catch {
-            statusMessage = "Failed: \(error.localizedDescription)"
-            editorModel = nil
+            importTask = nil
+            importProgress = nil
         }
     }
 }

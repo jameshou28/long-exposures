@@ -115,14 +115,7 @@ nonisolated struct OpticalFlowService: Sendable {
         let targetWidth = max(1, Int(CGFloat(width) * scale))
         let targetHeight = max(1, Int(CGFloat(height) * scale))
 
-        var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, targetWidth, targetHeight,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        guard let target = output else { return buffer }
+        guard let target = CVPixelBuffer.bgra(width: targetWidth, height: targetHeight) else { return buffer }
 
         let ci = CIImage(cvPixelBuffer: buffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         context.render(ci, to: target)

@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import CoreVideo
 import Observation
 import UIKit
 
@@ -14,258 +13,237 @@ import UIKit
 @MainActor
 final class EditorViewModel {
 
-    private let frameStore: FrameStore
-    private let engine: BlendEngine
+    @ObservationIgnored private let frameStore: FrameStore
+    @ObservationIgnored private let engine: BlendEngine
+    @ObservationIgnored private let library: LibraryStore
 
-    var thumbnails: [UIImage] = []
-    var previewImage: UIImage?
+    private(set) var thumbnails: [UIImage] = []
+    private(set) var previewError: String?
 
     /// blend control: -1 = darken (min), 0 = average, +1 = lighten (max)
     var blendBias: Double = 0 {
-        didSet { if blendBias != oldValue { scheduleBlend() } }
+        didSet { if blendBias != oldValue { edited() } }
     }
     /// frame selection
     var selectionStart: Int = 0 {
-        didSet { if selectionStart != oldValue { scheduleBlend() } }
+        didSet { if selectionStart != oldValue { edited() } }
     }
     var selectionEnd: Int = 0 {
-        didSet { if selectionEnd != oldValue { scheduleBlend() } }
+        didSet { if selectionEnd != oldValue { edited() } }
     }
-
+    var selection: ClosedRange<Int> {
+        min(selectionStart, selectionEnd)...max(selectionStart, selectionEnd)
+    }
     var frameCount: Int { frameStore.previewFrames.count }
-    var isBlending = false
-    var previewError: String?
 
     /// frame alignment
     var registrationEnabled = false {
         didSet {
             guard registrationEnabled != oldValue else { return }
             frameStore.setRegistration(enabled: registrationEnabled)
-            engine.invalidateCache()
-            scheduleBlend()
+            edited()
         }
     }
-    var isRegistering = false
-
     /// exposure normalizing
     var normalizationEnabled = false {
         didSet {
             guard normalizationEnabled != oldValue else { return }
             frameStore.setNormalization(enabled: normalizationEnabled)
-            engine.invalidateCache()
-            scheduleBlend()
+            edited()
         }
     }
-
+    /// smooth motion
     var interpolationEnabled = false {
         didSet {
             guard interpolationEnabled != oldValue else { return }
             frameStore.setInterpolation(enabled: interpolationEnabled)
             if !interpolationEnabled { flowUnavailable = false }
-            engine.invalidateCache()
-            scheduleBlend()
+            edited()
         }
     }
+    private(set) var flowUnavailable = false
 
-    var isComputingFlow = false
-    var flowUnavailable = false
-    private var processesFramesPerSelection: Bool { registrationEnabled || normalizationEnabled }
+    private(set) var isBlending = false
+
+    /// shows a single unblended frame while held
     var isComparing = false {
-        didSet { if isComparing != oldValue { Task { await refreshDisplayedImage() } } }
+        didSet {
+            guard isComparing != oldValue else { return }
+            compareImage = isComparing ? frameStore.previewImage(at: centreFrame) : nil
+        }
     }
-    /// last blended result
     private var blendedImage: UIImage?
     private var compareImage: UIImage?
+    var previewImage: UIImage? { compareImage ?? blendedImage }
+    private var centreFrame: Int {
+        selection.lowerBound + RegistrationService.referenceIndex(frameCount: selection.count)
+    }
 
     // export state
-    var isExporting = false
-    var exportMessage: String?
+    private(set) var isExporting = false
+    private(set) var exportProgress: Double = 0
+    private(set) var exportMessage: String?
     var exportResolution: ExportResolution = .full
-
-    // build-up video export
-    var isExportingVideo = false
-    var videoProgress: Double = 0
-    var videoURL: URL?
-
-    @ObservationIgnored private let ciContext = CIContext()
+    /// the finished build-up video. Cleared by any edit so it can't go stale.
+    private(set) var videoURL: URL?
+    /// true once the current edit is in the library
+    private(set) var isSaved = false
 
     /// build-up video tuning: ~4s body + ~1s tail at 30fps
     private static let videoFPS = 30
     private static let videoLongEdgeCap: CGFloat = 1080
 
-    private var blendTask: Task<Void, Never>?
-    private let library: LibraryStore
+    /// the last preview's totals, so moving the blend control only re-resolves
+    @ObservationIgnored private var accumulated: (key: PreviewKey, totals: BlendAccumulator)?
+    @ObservationIgnored private var blendTask: Task<Void, Never>?
+
+    private struct PreviewKey: Hashable {
+        let selection: ClosedRange<Int>
+        let aligned, matched, smoothed: Bool
+    }
 
     init(frameStore: FrameStore, engine: BlendEngine, library: LibraryStore, settings: AppSettings) {
         self.frameStore = frameStore
         self.engine = engine
         self.library = library
-        self.blendBias = Double(settings.defaultMode.bias)
-        self.exportResolution = settings.defaultResolution
+        thumbnails = frameStore.makeThumbnails()
+        blendBias = Double(settings.defaultMode.bias)
+        exportResolution = settings.defaultResolution
+        selectionEnd = max(0, frameStore.previewFrames.count - 1)
+        edited()
     }
 
-    func load() {
-        engine.invalidateCache()
-        thumbnails = frameStore.makeThumbnails()
-        let count = frameStore.previewFrames.count
-        selectionStart = 0
-        selectionEnd = max(0, count - 1)
+    /// stops work in flight and deletes the temp video. Call when the editor closes.
+    func close() {
+        blendTask?.cancel()
+        discardVideo()
+    }
+
+    private func edited() {
+        isSaved = false
+        exportMessage = nil
+        discardVideo()
         scheduleBlend()
     }
 
-    private func scheduleBlend() {
-        guard frameStore.previewFrames.count > 0 else { return }
-        blendTask?.cancel()
-        let start = min(selectionStart, selectionEnd)
-        let end = max(selectionStart, selectionEnd)
-        let bias = Float(blendBias)
+    private func discardVideo() {
+        if let videoURL { ImportService.removeTempFile(videoURL) }
+        videoURL = nil
+    }
 
+    private func scheduleBlend() {
+        guard frameCount > 0 else { return }
+        blendTask?.cancel()
         blendTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(30))
-            guard !Task.isCancelled, let self else { return }
-            await self.blend(start: start, end: end, bias: bias)
+            try? await Task.sleep(for: .milliseconds(15))
+            guard !Task.isCancelled else { return }
+            await self?.blend()
         }
     }
 
-    private func blend(start: Int, end: Int, bias: Float) async {
-        guard frameStore.previewFrames.count > 0 else { return }
+    private func blend() async {
+        let key = PreviewKey(selection: selection, aligned: registrationEnabled,
+                             matched: normalizationEnabled, smoothed: interpolationEnabled)
+        let bias = Float(blendBias)
         isBlending = true
-        if processesFramesPerSelection { isRegistering = true }
-        defer {
-            isBlending = false
-            isRegistering = false
-        }
+        // a cancelled blend has already been replaced, and that one owns the flag
+        defer { if !Task.isCancelled { isBlending = false } }
 
         do {
-            var interpolation: BlendInterpolation?
-            if interpolationEnabled {
-                isComputingFlow = true
-                interpolation = await frameStore.interpolation(for: start...end)
-                isComputingFlow = false
-                guard !Task.isCancelled else { return }
-                flowUnavailable = interpolation == nil
-            }
-
-            let cgImage: CGImage
-            let compareSliceIndex = RegistrationService.referenceIndex(frameCount: end - start + 1)
-
-            if processesFramesPerSelection {
-                let frames = await frameStore.previewFrames(for: start...end)
-                guard !Task.isCancelled, !frames.isEmpty else { return }
-                cgImage = try engine.blend(frames: frames, bias: bias,
-                                           interpolation: interpolation?.sliced(to: start...end))
-                let cmp = min(compareSliceIndex, frames.count - 1)
-                compareImage = UIImage(cgImage: try engine.render(frame: frames[cmp]))
+            let totals: BlendAccumulator
+            if let accumulated, accumulated.key == key {
+                totals = accumulated.totals
             } else {
-                let frames = frameStore.previewFrames
-                guard !frames.isEmpty else { return }
-                cgImage = try engine.blend(frames: frames, range: start...end, bias: bias,
-                                           interpolation: interpolation)
-                let absolute = min(start + compareSliceIndex, frames.count - 1)
-                compareImage = UIImage(cgImage: try engine.render(frame: frames[absolute]))
+                let interpolation = await frameStore.interpolation(for: key.selection)
+                try Task.checkCancellation()
+                flowUnavailable = key.smoothed && interpolation == nil
+                let stream = await frameStore.previewStream(for: key.selection)
+                try Task.checkCancellation()
+                totals = try await engine.accumulate(BlendFeed(stream: stream, interpolation: interpolation))
+                try Task.checkCancellation()
+                accumulated = (key, totals)
             }
-            guard !Task.isCancelled else { return }
-            blendedImage = UIImage(cgImage: cgImage)
+            let image = try await engine.resolve(totals, bias: bias)
+            try Task.checkCancellation()
+            blendedImage = UIImage(cgImage: image)
             previewError = nil
-            await refreshDisplayedImage()
+        } catch is CancellationError {
         } catch {
-            previewError = "Preview failed: \(error.localizedDescription)"
+            previewError = error.localizedDescription
         }
     }
-    private func refreshDisplayedImage() async {
-        if isComparing, let compareImage {
-            previewImage = compareImage
-        } else {
-            previewImage = blendedImage
+
+    // MARK: export
+
+    /// re-reads the clip at export size and blends the selection.
+    func renderFinal() async throws -> CGImage {
+        let selection = selection
+        let bias = Float(blendBias)
+        let count = Double(selection.count)
+        let feed = try await feed(for: selection, longEdgeCap: exportResolution.longEdgeCap)
+        let totals = try await engine.accumulate(feed) { [weak self] done in
+            Task { @MainActor [weak self] in self?.exportProgress = Double(done) / count }
         }
+        return try await engine.resolve(totals, bias: bias)
+    }
+
+    private func feed(for selection: ClosedRange<Int>, longEdgeCap: CGFloat?) async throws -> BlendFeed {
+        let interpolation = await frameStore.interpolation(for: selection)
+        let stream = try await frameStore.fullResolutionStream(for: selection, longEdgeCap: longEdgeCap)
+        return BlendFeed(stream: stream, interpolation: interpolation)
     }
 
     func export(saveToPhotos: Bool) async {
-        guard frameStore.fullResolutionFrames.count > 0 else { return }
-        let start = min(selectionStart, selectionEnd)
-        let end = max(selectionStart, selectionEnd)
-        let bias = Float(blendBias)
-        let label = BlendMode.label(forBias: bias)
-        let frameCount = end - start + 1
-
-        isExporting = true
-        exportMessage = "Rendering full resolution…"
+        guard !isExporting else { return }
+        beginExport("Rendering…")
         defer { isExporting = false }
 
+        let image: CGImage
         do {
-            let frames = await frameStore.fullResolutionFrames(for: start...end)
-            guard !frames.isEmpty else { return }
-            let interpolation = interpolationEnabled
-                ? await frameStore.interpolation(for: start...end)?.sliced(to: start...end)
-                : nil
-            let service = ExportService(engine: engine)
-            let cgImage = try service.renderFullResolution(
-                frames: frames, range: 0...(frames.count - 1), bias: bias,
-                resolution: exportResolution, interpolation: interpolation)
-            try library.add(image: cgImage, modeLabel: label, frameCount: frameCount)
-            if saveToPhotos {
-                try await ExportService.saveToPhotos(cgImage)
-                exportMessage = "Saved to library and Photos."
-            } else {
-                exportMessage = "Saved to library."
-            }
+            image = try await renderFinal()
+            try library.add(image: image, modeLabel: BlendMode.label(forBias: Float(blendBias)),
+                            frameCount: selection.count)
+            isSaved = true
+            exportMessage = "Saved to your library."
         } catch {
-            exportMessage = "Export failed: \(error.localizedDescription)"
+            exportMessage = "Couldn't save: \(error.localizedDescription)"
+            return
+        }
+        guard saveToPhotos else { return }
+        do {
+            try await ExportService.saveToPhotos(image)
+            exportMessage = "Saved to your library and Photos."
+        } catch {
+            exportMessage = "Saved to your library, but not Photos. \(error.localizedDescription)"
         }
     }
 
     /// Renders build up vid
     func exportVideo() async {
-        guard frameStore.fullResolutionFrames.count > 0 else { return }
-        let start = min(selectionStart, selectionEnd)
-        let end = max(selectionStart, selectionEnd)
-        let bias = Float(blendBias)
-
-        guard end - start + 1 >= 2 else {
+        guard !isExporting else { return }
+        guard selection.count >= 2 else {
             exportMessage = "Select at least two frames for a build-up video."
             return
         }
-
-        isExportingVideo = true
-        videoProgress = 0
-        videoURL = nil
-        exportMessage = "Rendering build-up video…"
-        defer { isExportingVideo = false }
+        discardVideo()
+        beginExport("Rendering build-up video…")
+        defer { isExporting = false }
 
         do {
-            let frames = await frameStore.fullResolutionFrames(for: start...end)
-            guard frames.count >= 2 else { return }
-            let interpolation = interpolationEnabled
-                ? await frameStore.interpolation(for: start...end)?.sliced(to: start...end)
-                : nil
-
             let fps = Self.videoFPS
-            let holdFrames = fps
-            let maxBodyFrames = fps * 4
-
-            guard let renderer = try BuildUpVideoRenderer(
-                engine: engine, frames: frames, interpolation: interpolation, bias: bias,
-                longEdgeCap: Self.videoLongEdgeCap, ciContext: ciContext,
-                maxBodyFrames: maxBodyFrames)
-            else {
-                exportMessage = "Not enough frames to build a video."
-                return
-            }
-
-            let totalFrames = renderer.indices.count + holdFrames
-            let service = VideoExportService()
-            let url = try await service.encode(
-                totalFrames: totalFrames, size: renderer.size, fps: fps,
-                frameProvider: { try renderer.composite(at: $0) },
+            let renderer = BuildUpVideoRenderer(
+                engine: engine,
+                feed: try await feed(for: selection, longEdgeCap: Self.videoLongEdgeCap),
+                frameCount: selection.count, bias: Float(blendBias), maxBodyFrames: fps * 4)
+            videoURL = try await VideoExportService().encode(
+                totalFrames: renderer.steps.count + fps, fps: fps,
+                frameProvider: { try await renderer.composite(at: $0) },
                 onProgress: { [weak self] fraction in
-                    Task { @MainActor [weak self] in self?.videoProgress = fraction }
+                    Task { @MainActor [weak self] in self?.exportProgress = fraction }
                 })
-
-            videoURL = url
-            videoProgress = 1
-            exportMessage = "Video ready to share."
+            exportMessage = "Build-up video ready."
         } catch {
-            exportMessage = "Video export failed: \(error.localizedDescription)"
+            exportMessage = "Couldn't make the video: \(error.localizedDescription)"
         }
     }
 
@@ -275,7 +253,13 @@ final class EditorViewModel {
             try await ExportService.saveVideoToPhotos(videoURL)
             exportMessage = "Video saved to Photos."
         } catch {
-            exportMessage = "Couldn't save video: \(error.localizedDescription)"
+            exportMessage = "Couldn't save the video. \(error.localizedDescription)"
         }
+    }
+
+    private func beginExport(_ message: String) {
+        isExporting = true
+        exportProgress = 0
+        exportMessage = message
     }
 }

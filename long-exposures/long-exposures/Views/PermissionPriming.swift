@@ -12,26 +12,21 @@ import SwiftUI
 struct PermissionPriming: View {
 
     enum Kind: String, Identifiable {
-        case photos
         case camera
         var id: String { rawValue }
 
         var icon: String {
             switch self {
-            case .photos: return "photo.on.rectangle.angled"
             case .camera: return "camera"
             }
         }
         var title: String {
             switch self {
-            case .photos: return "Access your photos"
             case .camera: return "Use the camera"
             }
         }
         var message: String {
             switch self {
-            case .photos:
-                return "Lapse needs access to your photo library to import the Live Photo or video you want to blend. Everything is processed on your device — nothing is uploaded."
             case .camera:
                 return "Lapse needs the camera to record a new clip with locked exposure, so the frames blend cleanly. Recording stays on your device — nothing is uploaded."
             }
