@@ -48,10 +48,10 @@ struct LivePhotoPicker: UIViewControllerRepresentable {
         if provider.canLoadObject(ofClass: PHLivePhoto.self) {
             return try await loadLivePhoto(from: provider)
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
+        return try await cancellable { finish in
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
                 // the provider's file is only valid inside this handler
-                continuation.resume(with: Result {
+                finish(Result {
                     guard let url else { throw error ?? ImportError.noVideoTrack }
                     let destination = ImportService.newTempURL(extension: url.pathExtension)
                     try FileManager.default.copyItem(at: url, to: destination)
@@ -61,10 +61,39 @@ struct LivePhotoPicker: UIViewControllerRepresentable {
         }
     }
 
+    /// runs a load whose download stops if the task is cancelled.
+    private static func cancellable<Value>(
+        _ load: (@escaping @Sendable (Result<Value, Error>) -> Void) -> Progress
+    ) async throws -> Value {
+        let download = Download()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                download.start(load { continuation.resume(with: $0) })
+            }
+        } onCancel: {
+            download.cancel()
+        }
+    }
+
+    private nonisolated final class Download: @unchecked Sendable {
+        private let lock = NSLock()
+        private var progress: Progress?
+        private var isCancelled = false
+
+        func start(_ progress: Progress) {
+            let cancelNow = lock.withLock { self.progress = progress; return isCancelled }
+            if cancelNow { progress.cancel() }
+        }
+        func cancel() {
+            let progress = lock.withLock { isCancelled = true; return self.progress }
+            progress?.cancel()
+        }
+    }
+
     private static func loadLivePhoto(from provider: NSItemProvider) async throws -> URL {
-        let photo: PHLivePhoto = try await withCheckedThrowingContinuation { continuation in
-            _ = provider.loadObject(ofClass: PHLivePhoto.self) { object, error in
-                continuation.resume(with: Result {
+        let photo: PHLivePhoto = try await cancellable { finish in
+            provider.loadObject(ofClass: PHLivePhoto.self) { object, error in
+                finish(Result {
                     guard let photo = object as? PHLivePhoto else { throw error ?? ImportError.noPairedVideo }
                     return photo
                 })
