@@ -22,11 +22,10 @@ nonisolated struct NormalizationService: Sendable {
     private static let minMean: Float = 0.004
 
     /// mean linear rgb of every frame. Measured once per clip.
-    func means(for frames: [CVPixelBuffer], using context: CIContext) async -> [SIMD3<Float>] {
-        let box = PixelBufferBox(buffers: frames)
-        return await Task.detached(priority: .userInitiated) {
-            box.buffers.map { frame in autoreleasepool { meanLinearRGB(of: frame, using: context) } }
-        }.value
+    func means(for frames: [CVPixelBuffer], using context: CIContext) -> [SIMD3<Float>] {
+        frames.map { frame in
+            Task.isCancelled ? .zero : autoreleasepool { meanLinearRGB(of: frame, using: context) }
+        }
     }
 
     func gain(from mean: SIMD3<Float>, to reference: SIMD3<Float>) -> FrameGain {

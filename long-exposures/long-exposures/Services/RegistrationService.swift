@@ -26,14 +26,15 @@ nonisolated struct RegistrationService: Sendable {
         max(0, frameCount / 2)
     }
 
-    /// computes a transform aligning each frame to reference frame
+    /// computes a transform aligning each frame to reference frame.
+    /// If the task is cancelled the rest are left as identity; don't keep the result.
     func transforms(for frames: [CVPixelBuffer], reference referenceIndex: Int) -> [FrameTransform] {
         guard frames.count > 1 else { return frames.map { _ in .identity } }
         let refIndex = min(max(0, referenceIndex), frames.count - 1)
         let reference = frames[refIndex]
 
         return frames.enumerated().map { index, frame in
-            guard index != refIndex else { return .identity }
+            guard index != refIndex, !Task.isCancelled else { return .identity }
             return transform(aligning: frame, to: reference)
         }
     }
@@ -110,8 +111,9 @@ nonisolated struct RegistrationService: Sendable {
     }
     func transformsOffActor(for frames: [CVPixelBuffer], reference: Int) async -> [FrameTransform] {
         let box = PixelBufferBox(buffers: frames)
-        return await Task.detached(priority: .userInitiated) {
+        let pass = Task.detached(priority: .userInitiated) {
             self.transforms(for: box.buffers, reference: reference)
-        }.value
+        }
+        return await withTaskCancellationHandler { await pass.value } onCancel: { pass.cancel() }
     }
 }

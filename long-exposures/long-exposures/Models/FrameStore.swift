@@ -38,9 +38,10 @@ final class FrameStore {
     @ObservationIgnored private let registration = RegistrationService()
     @ObservationIgnored private let normalization = NormalizationService()
     @ObservationIgnored private let opticalFlow = OpticalFlowService()
-    @ObservationIgnored private var flowCache: [FlowField?]?
     @ObservationIgnored private var transformCache: [Int: [FrameTransform]] = [:]
-    @ObservationIgnored private var meanCache: [SIMD3<Float>]?
+    // measured once per clip; edits made meanwhile wait for the same pass
+    @ObservationIgnored private var flowPass: Task<[FlowField?], Never>?
+    @ObservationIgnored private var meanPass: Task<[SIMD3<Float>], Never>?
 
     /// takes ownership of the clip's file; it is deleted by `close()`.
     init(_ clip: ImportedClip) {
@@ -53,6 +54,8 @@ final class FrameStore {
         if let sourceURL { ImportService.removeTempFile(sourceURL) }
         sourceURL = nil
         previewFrames = []
+        flowPass?.cancel()
+        meanPass?.cancel()
     }
 
     func setRegistration(enabled: Bool) { isRegistered = enabled }
@@ -127,17 +130,19 @@ final class FrameStore {
     }
 
     private func flowFields() async -> [FlowField?] {
-        if let flowCache { return flowCache }
-        let computed = await opticalFlow.flowsOffActor(for: previewFrames, using: ciContext)
-        flowCache = computed
-        return computed
+        if let flowPass { return await flowPass.value }
+        let (box, service, context) = (PixelBufferBox(buffers: previewFrames), opticalFlow, ciContext)
+        let pass = Task.detached(priority: .userInitiated) { service.flows(for: box.buffers, using: context) }
+        flowPass = pass
+        return await pass.value
     }
 
     private func exposureMeans() async -> [SIMD3<Float>] {
-        if let meanCache { return meanCache }
-        let computed = await normalization.means(for: previewFrames, using: ciContext)
-        meanCache = computed
-        return computed
+        if let meanPass { return await meanPass.value }
+        let (box, service, context) = (PixelBufferBox(buffers: previewFrames), normalization, ciContext)
+        let pass = Task.detached(priority: .userInitiated) { service.means(for: box.buffers, using: context) }
+        meanPass = pass
+        return await pass.value
     }
 
     private static func shakeDeltas(from transforms: [FrameTransform],
@@ -161,7 +166,7 @@ final class FrameStore {
     private func transforms(reference: Int) async -> [FrameTransform] {
         if let cached = transformCache[reference] { return cached }
         let computed = await registration.transformsOffActor(for: previewFrames, reference: reference)
-        transformCache[reference] = computed
+        if !Task.isCancelled { transformCache[reference] = computed } // a cancelled pass is incomplete
         return computed
     }
 
