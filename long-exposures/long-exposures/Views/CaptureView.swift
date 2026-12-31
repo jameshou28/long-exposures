@@ -36,7 +36,7 @@ struct CaptureView: View {
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .padding()
-                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                         .padding()
                 }
                 controls
@@ -55,8 +55,8 @@ struct CaptureView: View {
                 Image(systemName: "xmark")
                     .font(.headline)
                     .foregroundStyle(.white)
-                    .padding(10)
-                    .background(.black.opacity(0.4), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             }
             .accessibilityLabel("Cancel capture")
             Spacer()
@@ -71,7 +71,7 @@ struct CaptureView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.red.opacity(0.7), in: Capsule())
+                    .background(.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
             }
         }
         .padding()
@@ -81,8 +81,11 @@ struct CaptureView: View {
         VStack(spacing: 12) {
             if capture.state == .idle {
                 Text("Hold steady. Exposure locks when you start.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             }
             recordButton
                 .padding(.bottom, 32)

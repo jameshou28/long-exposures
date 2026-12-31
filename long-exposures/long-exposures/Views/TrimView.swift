@@ -49,36 +49,42 @@ struct TrimView: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            HStack {
+                IconButton(systemName: "xmark", label: "Cancel", action: onCancel)
+                Spacer()
+            }
+            .overlay { Text("Choose a part").font(.headline) }
+            .padding(.horizontal, 8)
+
             PlayerView(player: player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel("Clip preview")
 
-            VStack(spacing: 12) {
-                TimelineStrip(thumbnails: thumbnails, count: steps,
-                              selectionStart: $start, selectionEnd: $end,
-                              valueLabel: { String(format: "%.1f seconds", Double($0) * clip.info.duration / Double(steps)) })
+            VStack(spacing: 10) {
                 HStack {
                     Text("\(framesUsed) frames across \(length, specifier: "%.1f") s")
                     Spacer()
                     Text("\(seconds.lowerBound, specifier: "%.1f")–\(seconds.upperBound, specifier: "%.1f") s")
+                        .foregroundStyle(Theme.inkMuted)
                 }
                 .font(.footnote.monospacedDigit())
+                TimelineStrip(thumbnails: thumbnails, count: steps,
+                              selectionStart: $start, selectionEnd: $end,
+                              valueLabel: { String(format: "%.1f seconds", Double($0) * clip.info.duration / Double(steps)) })
                 Text("A shorter part gives smoother motion. A longer one covers more time.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20)
 
-            HStack(spacing: 12) {
-                Button("Cancel", action: onCancel)
-                    .buttonStyle(.bordered)
-                Button("Use this part") { onUse(seconds) }
-                    .buttonStyle(.borderedProminent)
-            }
-            .controlSize(.large)
-            .padding(.bottom, 12)
+            Button("Use this part") { onUse(seconds) }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
         }
+        .background(Theme.base)
         .task { thumbnails = await Self.thumbnails(for: clip) }
         .onChange(of: start) { seek(to: seconds.lowerBound) }
         .onChange(of: end) { seek(to: seconds.upperBound) }
