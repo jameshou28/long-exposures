@@ -37,7 +37,7 @@ struct ExportSheet: View {
                 }
 
                 section("Build-up video") {
-                    Text("A 5-second clip of the exposure building up frame by frame.")
+                    Text("A short clip of the exposure building up frame by frame.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.inkMuted)
                     if let url = model.videoURL {
