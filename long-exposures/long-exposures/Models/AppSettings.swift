@@ -52,8 +52,8 @@ extension BlendMode {
 extension ExportResolution {
     var displayName: String {
         switch self {
-        case .full: return "Full"
-        case .standard: return "Standard"
+        case .full: return "Full size"
+        case .standard: return "Smaller file"
         }
     }
 }

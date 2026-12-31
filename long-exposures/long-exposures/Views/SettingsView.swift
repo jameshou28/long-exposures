@@ -14,10 +14,30 @@ struct SettingsView: View {
     /// Re-opens the first-launch intro.
     var onShowOnboarding: () -> Void = {}
 
+    @Environment(\.dismiss) private var dismiss
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+
     var body: some View {
+        NavigationStack {
+            form
+                .scrollContentBackground(.hidden)
+                .background(Theme.base)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
-                Picker("Blend mode", selection: $settings.defaultMode) {
+                Picker("Blend", selection: $settings.defaultMode) {
                     ForEach(BlendMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
@@ -42,6 +62,7 @@ struct SettingsView: View {
             }
 
             Section("About") {
+                LabeledContent("Version", value: version)
                 LabeledContent("Processing", value: "On device")
                 LabeledContent("Data collected", value: "None")
                 LabeledContent("Made by", value: "James Hou")
@@ -57,7 +78,5 @@ struct SettingsView: View {
                 }
             }
         }
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
