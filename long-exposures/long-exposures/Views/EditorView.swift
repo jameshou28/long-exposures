@@ -29,6 +29,7 @@ struct EditorView: View {
             .padding(.bottom, 8)
         }
         .background(Theme.base)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge) // the controls have to fit beside the picture
         .sheet(isPresented: $isExportPresented) { ExportSheet(model: model) }
         .confirmationDialog("Discard this edit?", isPresented: $isConfirmingClose, titleVisibility: .visible) {
             Button("Discard", role: .destructive, action: onClose)
@@ -110,6 +111,8 @@ struct EditorView: View {
                     .foregroundStyle(Theme.inkMuted)
             }
             .font(.footnote.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             TimelineStrip(thumbnails: model.thumbnails, count: model.frameCount,
                           selectionStart: $model.selectionStart, selectionEnd: $model.selectionEnd)
         }

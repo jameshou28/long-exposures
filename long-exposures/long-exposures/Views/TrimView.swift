@@ -68,6 +68,8 @@ struct TrimView: View {
                         .foregroundStyle(Theme.inkMuted)
                 }
                 .font(.footnote.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 TimelineStrip(thumbnails: thumbnails, count: steps,
                               selectionStart: $start, selectionEnd: $end,
                               valueLabel: { String(format: "%.1f seconds", Double($0) * clip.info.duration / Double(steps)) })
@@ -85,6 +87,7 @@ struct TrimView: View {
                 .padding(.bottom, 12)
         }
         .background(Theme.base)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge) // the controls have to fit beside the picture
         .task { thumbnails = await Self.thumbnails(for: clip) }
         .onChange(of: start) { seek(to: seconds.lowerBound) }
         .onChange(of: end) { seek(to: seconds.upperBound) }

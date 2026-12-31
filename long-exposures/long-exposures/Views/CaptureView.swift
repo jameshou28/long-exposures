@@ -79,7 +79,7 @@ struct CaptureView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
-            if capture.state == .idle {
+            if capture.state == .idle, capture.isConfigured {
                 Text("Hold steady. Exposure locks when you start.")
                     .font(.subheadline)
                     .foregroundStyle(.white)
@@ -123,6 +123,7 @@ struct CaptureView: View {
             }
         }
         .disabled(!capture.isConfigured || capture.state == .finished)
+        .opacity(capture.isConfigured ? 1 : 0.3)
         .accessibilityLabel(capture.state == .recording ? "Stop recording" : "Start recording")
     }
 }

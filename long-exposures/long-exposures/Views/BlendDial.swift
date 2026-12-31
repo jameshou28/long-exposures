@@ -48,6 +48,8 @@ struct BlendDial: View {
         } label: {
             Text(title + percent)
                 .font(.subheadline.weight(isActive ? .semibold : .regular).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.inkMuted))
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: alignment)
                 .contentShape(Rectangle())
