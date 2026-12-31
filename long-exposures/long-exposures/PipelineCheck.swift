@@ -5,7 +5,7 @@
 //  Debug-only end-to-end check: import, preview, export and video for one clip.
 //    simctl launch --console <device> com.jameshou.longexposures --check <clip path>
 //  On a phone, copy the clip into the app's Documents and pass just its name;
-//  it is deleted once the check finishes.
+//  it is deleted once the check finishes, unless --keep is passed too.
 //
 
 #if DEBUG
@@ -30,6 +30,12 @@ enum PipelineCheck {
             if !ok { failures += 1 }
             print("CHECK \(name) \(ok ? "ok  " : "FAIL") \(what)")
         }
+
+        // work stops if the phone locks or the app isn't in front
+        UIApplication.shared.isIdleTimerDisabled = true
+        func appState() -> String { ["active", "inactive", "background"][UIApplication.shared.applicationState.rawValue] }
+        for _ in 0..<100 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(100)) }
+        print("CHECK \(name) app is \(appState())")
 
         let monitor = Monitor()
         do {
@@ -105,9 +111,9 @@ enum PipelineCheck {
             expect(monitor.peak < 800, "peak memory \(monitor.peak)MB under 800MB")
             expect(worstStall < 0.25, "main thread stays responsive")
         } catch {
-            expect(false, "threw \(error)")
+            expect(false, "threw \(error), app is \(appState())")
         }
-        if !path.hasPrefix("/") { try? FileManager.default.removeItem(at: url) }
+        if !path.hasPrefix("/"), !arguments.contains("--keep") { try? FileManager.default.removeItem(at: url) }
         print("CHECK \(name) DONE failures=\(failures)")
         exit(failures == 0 ? 0 : 1)
     }

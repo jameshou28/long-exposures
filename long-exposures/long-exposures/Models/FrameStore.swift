@@ -34,7 +34,8 @@ final class FrameStore {
     @ObservationIgnored private var sourceURL: URL?
     @ObservationIgnored private var times: [CMTime] = []
 
-    @ObservationIgnored private let ciContext = CIContext()
+    // every frame is different, so cached intermediates would only cost memory
+    @ObservationIgnored private let ciContext = CIContext(options: [.cacheIntermediates: false])
     @ObservationIgnored private let registration = RegistrationService()
     @ObservationIgnored private let normalization = NormalizationService()
     @ObservationIgnored private let opticalFlow = OpticalFlowService()

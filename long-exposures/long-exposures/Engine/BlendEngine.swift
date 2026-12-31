@@ -303,6 +303,8 @@ actor BlendEngine {
         }
         commandBuffer.commit()
         acc.frameCount += 1
+        // otherwise the cache holds on to about a second of finished frames: 500 MB at 4K
+        CVMetalTextureCacheFlush(textureCache, 0)
     }
 
     private static func sampleCount(for flow: FlowField, flowScale: Float) -> Int {

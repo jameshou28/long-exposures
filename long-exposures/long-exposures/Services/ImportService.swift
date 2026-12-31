@@ -65,7 +65,7 @@ nonisolated struct ImportService: Sendable {
     /// evenly over `seconds` (nil = the whole clip).
     @concurrent
     func importClip(from url: URL, seconds: ClosedRange<Double>? = nil,
-                    context: CIContext = CIContext(),
+                    context: CIContext = CIContext(options: [.cacheIntermediates: false]),
                     onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> ImportedClip {
         let whole = 0...(try await info(for: url)).duration
         let range = (seconds ?? whole).clamped(to: whole)
@@ -250,15 +250,52 @@ nonisolated final class ClipReader {
 }
 
 extension CVPixelBuffer {
-    /// a GPU-shareable buffer.
+    /// a GPU-shareable buffer. Big ones are recycled: the GPU driver keeps every new
+    /// one mapped for a while, which added up to 1 GB over a 4K export.
     nonisolated static func bgra(width: Int, height: Int) -> CVPixelBuffer? {
+        if max(width, height) > Int(ImportService.previewLongEdge) {
+            return FramePool.shared.buffer(width: width, height: height)
+        }
         var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+                            FramePool.attributes(width: width, height: height), &output)
+        return output
+    }
+}
+
+/// Recycles full-size frames. Only the latest size is kept, and exports use one size.
+nonisolated final class FramePool: @unchecked Sendable {
+    static let shared = FramePool()
+
+    private let lock = NSLock()
+    private var pool: CVPixelBufferPool?
+    private var size = (width: 0, height: 0)
+
+    func buffer(width: Int, height: Int) -> CVPixelBuffer? {
+        lock.withLock {
+            if pool == nil || size != (width, height) {
+                pool = nil
+                CVPixelBufferPoolCreate(kCFAllocatorDefault, nil,
+                                        Self.attributes(width: width, height: height), &pool)
+                size = (width, height)
+            }
+            guard let pool else { return nil }
+            var output: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &output)
+            return output
+        }
+    }
+
+    /// lets go of the spare buffers once an export is done.
+    func drain() { lock.withLock { pool = nil } }
+
+    static func attributes(width: Int, height: Int) -> CFDictionary {
+        [
+            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             kCVPixelBufferMetalCompatibilityKey: true
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        return output
+        ] as CFDictionary
     }
 }
