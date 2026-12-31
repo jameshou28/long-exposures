@@ -83,11 +83,17 @@ final class EditorViewModel {
     private(set) var isExporting = false
     private(set) var exportProgress: Double = 0
     private(set) var exportMessage: String?
-    var exportResolution: ExportResolution = .full
+    var exportResolution: ExportResolution = .full {
+        didSet { if exportResolution != oldValue { discardImage() } }
+    }
     /// the finished build-up video. Cleared by any edit so it can't go stale.
     private(set) var videoURL: URL?
-    /// true once the current edit is in the library
-    private(set) var isSaved = false
+    /// the current edit's file in the library, once saved
+    private(set) var savedImageURL: URL?
+    /// kept after saving, so saving it somewhere else doesn't render it again
+    @ObservationIgnored private var finalImage: CGImage?
+    @ObservationIgnored private var hasEdits = false
+    var hasUnsavedEdits: Bool { hasEdits && savedImageURL == nil }
 
     /// build-up video tuning: ~4s body + ~1s tail at 30fps
     private static let videoFPS = 30
@@ -111,6 +117,7 @@ final class EditorViewModel {
         exportResolution = settings.defaultResolution
         selectionEnd = max(0, frameStore.previewFrames.count - 1)
         edited()
+        hasEdits = false
     }
 
     /// stops work in flight and deletes the temp video. Call when the editor closes.
@@ -120,10 +127,16 @@ final class EditorViewModel {
     }
 
     private func edited() {
-        isSaved = false
-        exportMessage = nil
+        hasEdits = true
+        discardImage()
         discardVideo()
         scheduleBlend()
+    }
+
+    private func discardImage() {
+        finalImage = nil
+        savedImageURL = nil
+        exportMessage = nil
     }
 
     private func discardVideo() {
@@ -200,11 +213,14 @@ final class EditorViewModel {
 
         let image: CGImage
         do {
-            image = try await renderFinal()
-            try library.add(image: image, modeLabel: BlendMode.label(forBias: Float(blendBias)),
-                            frameCount: selection.count)
-            isSaved = true
-            exportMessage = "Saved to your library."
+            if let finalImage { image = finalImage } else { image = try await renderFinal() }
+            finalImage = image
+            if savedImageURL == nil {
+                let saved = try library.add(image: image, modeLabel: BlendMode.label(forBias: Float(blendBias)),
+                                            frameCount: selection.count)
+                savedImageURL = library.imageURL(for: saved)
+            }
+            exportMessage = "Saved in Lapse."
         } catch {
             exportMessage = "Couldn't save: \(error.localizedDescription)"
             return
@@ -212,9 +228,9 @@ final class EditorViewModel {
         guard saveToPhotos else { return }
         do {
             try await ExportService.saveToPhotos(image)
-            exportMessage = "Saved to your library and Photos."
+            exportMessage = "Saved to Photos, and in Lapse."
         } catch {
-            exportMessage = "Saved to your library, but not Photos. \(error.localizedDescription)"
+            exportMessage = "Saved in Lapse, but not to Photos. \(error.localizedDescription)"
         }
     }
 

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import ImageIO
 import Observation
 import UIKit
 
@@ -32,6 +33,18 @@ final class LibraryStore {
 
     func image(for exposure: Exposure) -> UIImage? {
         UIImage(contentsOfFile: imageURL(for: exposure).path)
+    }
+
+    /// a small version for the grid, decoded without loading the full-size image.
+    @concurrent
+    nonisolated static func thumbnail(at url: URL, maxPixels: Int = 400) async -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 
     @discardableResult

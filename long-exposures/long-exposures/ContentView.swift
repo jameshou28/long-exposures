@@ -2,7 +2,8 @@
 //  ContentView.swift
 //  long-exposures
 //
-//  import a Live Photo or video, then drive the interactive editor.
+//  The home screen (saved exposures, import, camera) and the import flow:
+//  pick or record a clip, trim it if it's long, then edit.
 //
 
 import SwiftUI
@@ -13,66 +14,45 @@ struct ContentView: View {
     @State private var frameStore = FrameStore()
     @State private var library = LibraryStore()
     @State private var settings = AppSettings()
+
     @State private var editorModel: EditorViewModel?
-    @State private var isPickerPresented = false
-    @State private var isLibraryPresented = false
-    @State private var isCapturePresented = false
-    @State private var isSettingsPresented = false
-    @State private var isOnboardingPresented = false
-    @State private var primingFor: PermissionPriming.Kind?
-    @State private var statusMessage = Self.idleMessage
     @State private var pendingClip: PendingClip?
     @State private var importTask: Task<Void, Never>?
     @State private var importProgress: Double?
-    private var isWorking: Bool { importTask != nil }
+    @State private var importStatus = ""
+    @State private var notice: Notice?
+
+    @State private var isPickerPresented = false
+    @State private var isCapturePresented = false
+    @State private var isSettingsPresented = false
+    @State private var isOnboardingPresented = false
+    @State private var isCameraPrimingPresented = false
 
     private let importService = ImportService()
 
+    private struct Notice {
+        let text: String
+        var opensSettings = false
+    }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if let editorModel {
-                    EditorView(model: editorModel)
-                } else if let pendingClip {
-                    TrimView(clip: pendingClip) {
-                        ImportService.removeTempFile(pendingClip.url)
-                        self.pendingClip = nil
-                    } onUse: { seconds in
-                        self.pendingClip = nil
-                        decode(pendingClip.url, seconds: seconds)
-                    }
-                } else {
-                    landing
+        Group {
+            if let editorModel {
+                EditorView(model: editorModel, onClose: closeEditor)
+            } else if let pendingClip {
+                TrimView(clip: pendingClip) {
+                    ImportService.removeTempFile(pendingClip.url)
+                    self.pendingClip = nil
+                } onUse: { seconds in
+                    self.pendingClip = nil
+                    decode(pendingClip.url, seconds: seconds)
                 }
-            }
-            .navigationTitle("Lapse")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        isLibraryPresented = true
-                    } label: {
-                        Image(systemName: "photo.stack")
-                    }
-                    .accessibilityLabel("Library")
-                }
-                if editorModel == nil {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            isSettingsPresented = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("New") { returnToLanding() }
-                            .disabled(isWorking)
-                    }
-                }
+            } else {
+                home
             }
         }
+        .foregroundStyle(Theme.ink)
+        .background(Theme.base)
         .sheet(isPresented: $isPickerPresented) {
             LivePhotoPicker { provider in
                 isPickerPresented = false
@@ -81,44 +61,27 @@ struct ContentView: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $isLibraryPresented) {
-            NavigationStack {
-                LibraryView(library: library)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { isLibraryPresented = false }
-                        }
-                    }
-            }
-        }
         .fullScreenCover(isPresented: $isCapturePresented) {
             CaptureView { url in
                 guard let url else {
-                    statusMessage = "Nothing was recorded. Try holding on for a moment longer."
+                    notice = Notice(text: "Nothing was recorded. Try recording for a moment longer.")
                     return
                 }
                 load { url }
             }
         }
         .sheet(isPresented: $isSettingsPresented) {
-            NavigationStack {
-                SettingsView(settings: settings) {
-                    isSettingsPresented = false
-                    isOnboardingPresented = true
-                }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { isSettingsPresented = false }
-                    }
-                }
+            SettingsView(settings: settings) {
+                isSettingsPresented = false
+                isOnboardingPresented = true
             }
         }
-        .sheet(item: $primingFor) { kind in
-            PermissionPriming(kind: kind) {
-                primingFor = nil
-                Task { await requestAndCapture() }
+        .sheet(isPresented: $isCameraPrimingPresented) {
+            CameraPriming {
+                isCameraPrimingPresented = false
+                Task { await openCamera() }
             } onCancel: {
-                primingFor = nil
+                isCameraPrimingPresented = false
             }
         }
         .fullScreenCover(isPresented: $isOnboardingPresented) {
@@ -128,83 +91,107 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            if !settings.hasSeenOnboarding {
-                isOnboardingPresented = true
-            }
+            if !settings.hasSeenOnboarding { isOnboardingPresented = true }
         }
     }
 
-    private var landing: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Image(systemName: "camera.aperture")
-                .font(.system(size: 56))
-                .foregroundStyle(.tint)
-            Text(statusMessage)
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-            if isWorking {
-                if let importProgress {
-                    ProgressView(value: importProgress).padding(.horizontal, 40)
-                } else {
-                    ProgressView()
-                }
-                Button("Cancel") { importTask?.cancel() }
+    // MARK: home
+
+    private var home: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Lapse")
+                    .font(.largeTitle.weight(.bold).width(.expanded))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                IconButton(systemName: "gearshape", label: "Settings") { isSettingsPresented = true }
             }
-            VStack(spacing: 12) {
-                Button {
-                    isPickerPresented = true
-                } label: {
-                    Text("Pick Live Photo or Video")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(.tint, in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(.white)
+            .padding(.leading, 20)
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
+
+            if library.exposures.isEmpty { emptyLibrary } else { LibraryGrid(library: library) }
+            actionBar
+        }
+    }
+
+    private var emptyLibrary: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Color.clear
+                .overlay { Image(.sampleNight).resizable().scaledToFill() }
+                .clipped()
+                .accessibilityElement()
+                .accessibilityLabel("Sample exposure: a city street at night with car light trails")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Make your first exposure").font(.title2.weight(.semibold))
+                Text("Start with a Live Photo or video. This one was made in Lapse, handheld.")
+                    .font(.body)
+                    .foregroundStyle(Theme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20)
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var actionBar: some View {
+        VStack(spacing: 12) {
+            if importTask != nil {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(importStatus).font(.subheadline)
+                        ProgressView(value: importProgress ?? 0)
+                            .opacity(importProgress == nil ? 0.4 : 1)
+                    }
+                    Button("Cancel") { importTask?.cancel() }
+                        .buttonStyle(SecondaryButtonStyle(fullWidth: false))
                 }
-                Button {
-                    Task { await beginCapture() }
-                } label: {
-                    Label("Capture", systemImage: "camera")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                .frame(minHeight: 52)
+            } else {
+                if let notice {
+                    HStack {
+                        Text(notice.text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                        if notice.opensSettings, let url = URL(string: UIApplication.openSettingsURLString) {
+                            Link("Settings", destination: url).font(.subheadline.weight(.semibold))
+                        }
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Import a clip") {
+                        notice = nil
+                        isPickerPresented = true
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    Button {
+                        notice = nil
+                        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                            isCameraPrimingPresented = true
+                        } else {
+                            Task { await openCamera() }
+                        }
+                    } label: {
+                        Image(systemName: "camera").accessibilityLabel("Camera")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(fullWidth: false))
                 }
             }
-            .disabled(isWorking)
-            .padding(.horizontal, 40)
-            Spacer()
         }
-        .padding()
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
-    private static let idleMessage = "Pick a Live Photo or video, or capture one to begin."
-
-    private func returnToLanding() {
-        editorModel?.close()
-        editorModel = nil
-        frameStore.clear()
-        statusMessage = Self.idleMessage
-    }
-
-    private func beginCapture() async {
-        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
-            primingFor = .camera
-            return
-        }
-        await requestAndCapture()
-    }
-
-    private func requestAndCapture() async {
-        let status = await CaptureService.requestAuthorization()
-        guard status == .authorized else {
-            statusMessage = "Camera access denied. Enable it in Settings."
+    private func openCamera() async {
+        guard await CaptureService.requestAuthorization() == .authorized else {
+            notice = Notice(text: "Lapse doesn't have camera access.", opensSettings: true)
             return
         }
         isCapturePresented = true
+    }
+
+    private func closeEditor() {
+        editorModel?.close()
+        editorModel = nil
+        frameStore.clear()
     }
 
     // MARK: import
@@ -240,27 +227,26 @@ struct ContentView: View {
     }
 
     private func openEditor(_ url: URL, seconds: ClosedRange<Double>?) async throws {
-        statusMessage = "Reading frames…"
+        importStatus = "Reading frames…"
+        let engine = try BlendEngine()
         let clip = try await importService.importClip(from: url, seconds: seconds) { fraction in
             Task { @MainActor in if importTask != nil { importProgress = fraction } }
         }
-        let engine = try BlendEngine()
         frameStore.ingest(clip)
         editorModel = EditorViewModel(frameStore: frameStore, engine: engine,
                                       library: library, settings: settings)
     }
 
-    private func runImport(_ message: String, _ work: @escaping () async throws -> Void) {
+    private func runImport(_ status: String, _ work: @escaping () async throws -> Void) {
         guard importTask == nil else { return }
-        statusMessage = message
+        notice = nil
+        importStatus = status
         importTask = Task {
             do {
                 try await work()
-                statusMessage = Self.idleMessage
             } catch is CancellationError {
-                statusMessage = Self.idleMessage
             } catch {
-                statusMessage = error.localizedDescription
+                notice = Notice(text: error.localizedDescription)
             }
             importTask = nil
             importProgress = nil

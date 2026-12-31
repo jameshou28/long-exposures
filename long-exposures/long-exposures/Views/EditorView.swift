@@ -2,7 +2,7 @@
 //  EditorView.swift
 //  long-exposures
 //
-//  photo editting
+//  The editor: picture, timeline, blend dial and cleanup tools on one screen.
 //
 
 import SwiftUI
@@ -10,265 +10,147 @@ import SwiftUI
 struct EditorView: View {
 
     @Bindable var model: EditorViewModel
-    @State private var isSharingVideo = false
-    @State private var adjustmentsExpanded = true
-    @State private var exportExpanded = true
+    let onClose: () -> Void
+
+    @State private var isExportPresented = false
+    @State private var isConfirmingClose = false
 
     var body: some View {
-        VStack(spacing: 16) {
-            previewCanvas
-                .padding(.horizontal)
-            ScrollView {
-                VStack(spacing: 20) {
-                    adjustments
-                    exportSection
-                }
-                .padding(.horizontal)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
+        VStack(spacing: 0) {
+            topBar
+            preview
+            VStack(spacing: 18) {
+                timeline
+                BlendDial(bias: $model.blendBias)
+                tools
             }
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.85),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
         }
-        .padding(.top)
+        .background(Theme.base)
+        .sheet(isPresented: $isExportPresented) { ExportSheet(model: model) }
+        .confirmationDialog("Discard this edit?", isPresented: $isConfirmingClose, titleVisibility: .visible) {
+            Button("Discard", role: .destructive, action: onClose)
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("It hasn't been saved.")
+        }
     }
 
-    private var exportSection: some View {
-        DisclosureGroup(isExpanded: $exportExpanded) {
-            VStack(spacing: 10) {
-                Picker("Resolution", selection: $model.exportResolution) {
-                    Text("Full").tag(ExportResolution.full)
-                    Text("Standard").tag(ExportResolution.standard)
-                }
-                .pickerStyle(.segmented)
-
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await model.export(saveToPhotos: false) }
-                    } label: {
-                        Label("Save", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        Task { await model.export(saveToPhotos: true) }
-                    } label: {
-                        Label("Save to Photos", systemImage: "photo.on.rectangle")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .disabled(model.isExporting)
-
-                Button {
-                    Task { await model.exportVideo() }
-                } label: {
-                    Label("Build-up video", systemImage: "film")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.isExporting)
-
-                if model.isExporting {
-                    ProgressView(value: model.exportProgress)
-                }
-
-                if model.videoURL != nil {
-                    HStack(spacing: 12) {
-                        Button {
-                            Task { await model.saveVideoToPhotos() }
-                        } label: {
-                            Label("Save video", systemImage: "square.and.arrow.down")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            isSharingVideo = true
-                        } label: {
-                            Label("Share video", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-
-                if let message = model.exportMessage {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+    private var topBar: some View {
+        HStack {
+            IconButton(systemName: "xmark", label: "Close") {
+                if model.hasUnsavedEdits { isConfirmingClose = true } else { onClose() }
             }
-            .padding(.top, 8)
-            .padding(.horizontal, 4)
-        } label: {
-            Text("Export")
+            Spacer()
+            Button("Export") { isExportPresented = true }
                 .font(.headline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.base)
+                .padding(.horizontal, 18)
+                .frame(height: 36)
+                .background(.tint, in: RoundedRectangle(cornerRadius: 8))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .disabled(model.previewImage == nil)
         }
-        .sheet(isPresented: $isSharingVideo) {
-            if let url = model.videoURL { ShareSheet(items: [url]) }
-        }
+        .padding(.leading, 8)
+        .padding(.trailing, 16)
+        .padding(.bottom, 4)
     }
 
-    private var previewCanvas: some View {
+    private var preview: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black)
+            Color.black
             if let error = model.previewError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.ink)
                     .padding()
             } else if let image = model.previewImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .accessibilityLabel("Blended preview")
+                    .accessibilityHint("Touch and hold to see a single frame")
             } else {
                 ProgressView()
-                    .tint(.white)
-            }
-            if model.isBlending {
-                ProgressView()
-                    .tint(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding()
-            }
-            if model.isComparing {
-                Text("Original frame")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.5), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding()
             }
         }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(4.0 / 3.0, contentMode: .fit)
-        .frame(minHeight: 260)
-        .layoutPriority(1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .overlay(alignment: .topTrailing) {
+            if model.isBlending, model.previewImage != nil { ProgressView().padding(12) }
+        }
+        .overlay(alignment: .bottom) {
+            Text(model.isComparing ? "Single frame" : "Hold to compare")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.base.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                .padding(10)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !model.isComparing { model.isComparing = true } }
+                .onChanged { _ in model.isComparing = true }
                 .onEnded { _ in model.isComparing = false }
         )
     }
 
-    private var adjustments: some View {
-        DisclosureGroup(isExpanded: $adjustmentsExpanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                modePicker
-                toggleRow(
-                    title: "Align frames",
-                    caption: "Sharpen background",
-                    isOn: $model.registrationEnabled
-                )
-                toggleRow(
-                    title: "Match exposure",
-                    caption: "Even out the brightness",
-                    isOn: $model.normalizationEnabled
-                )
-                toggleRow(
-                    title: "Smooth motion",
-                    caption: model.flowUnavailable
-                        ? "motion analysis isn't available for this clip — nothing was smoothed"
-                        : "Fill gaps between frames",
-                    isOn: $model.interpolationEnabled,
-                    isWarning: model.flowUnavailable
-                )
-                timelineSection
-            }
-            .padding(.top, 8)
-            .padding(.horizontal, 4)
-        } label: {
-            HStack(spacing: 8) {
-                Text("Adjustments")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                if !adjustmentsExpanded {
-                    if model.flowUnavailable {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.caption)
-                    } else if !activeAdjustments.isEmpty {
-                        Text(activeAdjustments.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-    private var activeAdjustments: [String] {
-        var names: [String] = []
-        if model.registrationEnabled { names.append("Align") }
-        if model.normalizationEnabled { names.append("Exposure") }
-        if model.interpolationEnabled { names.append("Motion") }
-        return names
-    }
-
-    private func toggleRow(title: String, caption: String, isOn: Binding<Bool>,
-                           isWarning: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Toggle(isOn: isOn) { Text(title) }
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-        }
-    }
-
-    private var modePicker: some View {
-        VStack(spacing: 4) {
-            Slider(value: $model.blendBias, in: -1...1) {
-                Text("Blend")
-            } minimumValueLabel: {
-                Image(systemName: "moon.fill")
-            } maximumValueLabel: {
-                Image(systemName: "sun.max.fill")
-            }
-            HStack {
-                Text("Darken")
-                Spacer()
-                Text("Average")
-                Spacer()
-                Text("Lighten")
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private var timelineSection: some View {
+    private var timeline: some View {
         VStack(spacing: 8) {
-            TimelineStrip(
-                thumbnails: model.thumbnails,
-                count: model.frameCount,
-                selectionStart: $model.selectionStart,
-                selectionEnd: $model.selectionEnd
-            )
-            .padding(.horizontal, 7)
             HStack {
-                Text("Frames \(min(model.selectionStart, model.selectionEnd) + 1)–\(max(model.selectionStart, model.selectionEnd) + 1)")
+                Text("Frames \(model.selection.lowerBound + 1)–\(model.selection.upperBound + 1)")
                 Spacer()
-                Text("\(max(model.selectionStart, model.selectionEnd) - min(model.selectionStart, model.selectionEnd) + 1) of \(model.frameCount)")
+                Text("\(model.selection.count) of \(model.frameCount) blended")
+                    .foregroundStyle(Theme.inkMuted)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(.footnote.monospacedDigit())
+            TimelineStrip(thumbnails: model.thumbnails, count: model.frameCount,
+                          selectionStart: $model.selectionStart, selectionEnd: $model.selectionEnd)
         }
+    }
+
+    private var tools: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                tool("Align", icon: "viewfinder", hint: "Sharpens the background of handheld clips",
+                     isOn: $model.registrationEnabled)
+                tool("Exposure", icon: "circle.lefthalf.filled", hint: "Evens out brightness between frames",
+                     isOn: $model.normalizationEnabled)
+                tool("Smooth", icon: "wind", hint: "Fills the gaps between frames",
+                     isOn: $model.interpolationEnabled)
+            }
+            if model.flowUnavailable {
+                Label("Smooth doesn't work on this clip, so nothing was changed.", systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func tool(_ title: String, icon: String, hint: String, isOn: Binding<Bool>) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(height: 22)
+                Text(title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isOn.wrappedValue ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.ink))
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(isOn.wrappedValue ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.line),
+                                  lineWidth: isOn.wrappedValue ? 2 : 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(isOn.wrappedValue ? [.isToggle, .isSelected] : .isToggle)
     }
 }
-
