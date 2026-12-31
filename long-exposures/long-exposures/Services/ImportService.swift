@@ -56,7 +56,7 @@ nonisolated struct ImportService: Sendable {
             throw ImportError.noVideoTrack
         }
         let (range, rate) = try await track.load(.timeRange, .nominalFrameRate)
-        let duration = range.duration.seconds.isFinite ? max(0, range.duration.seconds) : 0
+        let duration = range.end.seconds.isFinite ? max(0, range.end.seconds) : 0
         return ClipInfo(duration: duration,
                         estimatedFrames: Int((duration * Double(rate)).rounded()))
     }
@@ -77,9 +77,13 @@ nonisolated struct ImportService: Sendable {
 
         var times: [CMTime] = []
         var previews: [CVPixelBuffer] = []
-        while times.count < Self.maxFrames {
+        for target in due {
             try Task.checkCancellation()
-            guard let (buffer, time) = try reader.nextFrame(from: due[times.count]) else { break }
+            guard let (buffer, time) = try reader.nextFrame(from: target) else {
+                // when jumping, this only means nothing new was on screen at this point
+                if reader.isJumping { continue } else { break }
+            }
+            if let last = times.last, time <= last { continue }
             previews.append(buffer)
             times.append(time)
             onProgress?(min(1, (time.seconds - start) / length))
@@ -127,6 +131,7 @@ nonisolated final class ClipReader {
     private let end: Double
     /// set when every pick gets its own reader; how long each one reads for
     private let jumpWindow: Double?
+    var isJumping: Bool { jumpWindow != nil }
     private var reader: AVAssetReader?
     private var output: AVAssetReaderTrackOutput?
     private let transform: CGAffineTransform
