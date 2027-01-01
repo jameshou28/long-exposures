@@ -4,20 +4,19 @@
 //
 //  The in-app capture screen. Live preview with a record button; locks
 //  exposure and white balance on record so frames stay consistent. On stop, the
-//  captured frames are handed back to be ingested into the same FrameStore as an
-//  imported clip.
+//  recorded clip is handed back and imported like any other.
 //
 
 import SwiftUI
-import CoreVideo
 
 struct CaptureView: View {
 
-    /// Called with the captured BGRA frames when the user finishes recording.
-    let onCaptured: ([CVPixelBuffer]) -> Void
+    /// Called with the recorded clip, or nil if nothing usable was recorded.
+    let onCaptured: (URL?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var capture = CaptureService()
+    @State private var isCancelled = false
 
     var body: some View {
         ZStack {
@@ -37,34 +36,46 @@ struct CaptureView: View {
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .padding()
-                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                         .padding()
                 }
                 controls
             }
         }
         .task { await capture.configure() }
-        .onDisappear { capture.stopSession() }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true } // or the phone locks mid-recording
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            capture.stopSession()
+        }
     }
 
     private var topBar: some View {
         HStack {
-            Button { dismiss() } label: {
+            Button {
+                isCancelled = true
+                dismiss()
+            } label: {
                 Image(systemName: "xmark")
                     .font(.headline)
                     .foregroundStyle(.white)
-                    .padding(10)
-                    .background(.black.opacity(0.4), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             }
             .accessibilityLabel("Cancel capture")
             Spacer()
-            if capture.state == .recording {
-                Label("\(capture.capturedFrameCount)", systemImage: "record.circle")
+            if capture.state == .recording, let startedAt = capture.startedAt {
+                Label {
+                    Text(timerInterval: startedAt...startedAt.addingTimeInterval(CaptureService.maxSeconds),
+                         countsDown: false)
+                } icon: {
+                    Image(systemName: "record.circle")
+                }
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.red.opacity(0.7), in: Capsule())
+                    .background(.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
             }
         }
         .padding()
@@ -72,10 +83,13 @@ struct CaptureView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
-            if capture.state == .idle {
+            if capture.state == .idle, capture.isConfigured {
                 Text("Hold steady. Exposure locks when you start.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             }
             recordButton
                 .padding(.bottom, 32)
@@ -86,13 +100,17 @@ struct CaptureView: View {
         Button {
             switch capture.state {
             case .idle:
-                capture.startRecording()
-            case .recording:
                 Task {
-                    let frames = await capture.stopRecording()
-                    onCaptured(frames)
-                    dismiss()
+                    let clip = await capture.record()
+                    if isCancelled {
+                        if let clip { ImportService.removeTempFile(clip) }
+                    } else {
+                        onCaptured(clip)
+                        dismiss()
+                    }
                 }
+            case .recording:
+                capture.stopRecording()
             case .finished:
                 break
             }
@@ -109,6 +127,7 @@ struct CaptureView: View {
             }
         }
         .disabled(!capture.isConfigured || capture.state == .finished)
+        .opacity(capture.isConfigured ? 1 : 0.3)
         .accessibilityLabel(capture.state == .recording ? "Stop recording" : "Start recording")
     }
 }

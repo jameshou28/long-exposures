@@ -2,7 +2,8 @@
 //  BlendEngine.swift
 //  long-exposures
 //
-//  The core blend engine
+//  The core blend engine. Frames are pulled one at a time and folded into
+//  running min/max/sum textures, so memory doesn't grow with the frame count.
 //
 
 import Foundation
@@ -25,7 +26,7 @@ enum BlendMode: String, CaseIterable {
 }
 
 /// Everything the engine needs to smooth motion for a blend.
-struct BlendInterpolation {
+nonisolated struct BlendInterpolation: Sendable {
     let flows: [FlowField?]
     let shakeDeltas: [SIMD2<Float>]
 
@@ -59,15 +60,16 @@ enum BlendError: LocalizedError {
         case .metalUnavailable: return "No Metal device available."
         case .libraryLoadFailed: return "Could not load the Metal shader library."
         case .kernelNotFound(let n): return "Compute kernel '\(n)' not found."
-        case .textureAllocationFailed: return "Failed to allocate a Metal texture."
+        case .textureAllocationFailed: return "Not enough memory to blend this clip."
         case .noFrames: return "No frames to blend."
-        case .commandEncodingFailed: return "Failed to encode Metal commands."
+        case .commandEncodingFailed: return "The blend was interrupted. Try again."
         case .imageReadbackFailed: return "Failed to read the blended image back from the GPU."
         }
     }
 }
 
-final class BlendAccumulator {
+/// Running totals for a blend in progress.
+nonisolated final class BlendAccumulator: @unchecked Sendable {
     let width: Int
     let height: Int
     let minTex: MTLTexture
@@ -75,6 +77,10 @@ final class BlendAccumulator {
     let sumTex: MTLTexture
 
     fileprivate(set) var frameCount = 0
+    /// at most this many frames queued on the GPU, which bounds memory
+    fileprivate let inFlight = DispatchSemaphore(value: 3)
+    private let lock = NSLock()
+    private var failed = false
 
     fileprivate init(width: Int, height: Int,
                      minTex: MTLTexture, maxTex: MTLTexture, sumTex: MTLTexture) {
@@ -84,19 +90,61 @@ final class BlendAccumulator {
         self.maxTex = maxTex
         self.sumTex = sumTex
     }
+
+    fileprivate func finishFrame(error: Error?) {
+        if error != nil { lock.withLock { failed = true } }
+        inFlight.signal()
+    }
+    fileprivate var hasFailed: Bool { lock.withLock { failed } }
 }
 
-final class BlendEngine {
+/// Pulls frames from a stream into an accumulator, looking one frame ahead so
+/// motion between neighbours can be smoothed.
+nonisolated final class BlendFeed: @unchecked Sendable {
+    private let stream: FrameStream
+    private let interpolation: BlendInterpolation?
+    private var current: CVPixelBuffer?
+    private var started = false
+    private var index = 0
+
+    init(stream: FrameStream, interpolation: BlendInterpolation?) {
+        self.stream = stream
+        self.interpolation = interpolation
+    }
+
+    struct Step {
+        let frame: CVPixelBuffer
+        let next: CVPixelBuffer?
+        let flow: FlowField?
+        let shakeDelta: SIMD2<Float>
+    }
+
+    func nextStep() throws -> Step? {
+        if !started {
+            current = try stream.next()
+            started = true
+        }
+        guard let frame = current else { return nil }
+        let next = try stream.next()
+        defer { current = next; index += 1 }
+        let flow = interpolation.flatMap { index < $0.flows.count ? $0.flows[index] : nil }
+        let shake = interpolation.flatMap { index < $0.shakeDeltas.count ? $0.shakeDeltas[index] : nil }
+        return Step(frame: frame, next: next, flow: flow, shakeDelta: shake ?? .zero)
+    }
+}
+
+/// An actor so GPU waits never block the main thread.
+actor BlendEngine {
 
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
-    private let library: MTLLibrary
     private let textureCache: CVMetalTextureCache
     private let ciContext: CIContext
 
-    private var accumulatePipeline: MTLComputePipelineState!
-    private var interpolatePipeline: MTLComputePipelineState!
-    private var resolvePipeline: MTLComputePipelineState!
+    private let clearPipeline: MTLComputePipelineState
+    private let accumulatePipeline: MTLComputePipelineState
+    private let interpolatePipeline: MTLComputePipelineState
+    private let resolvePipeline: MTLComputePipelineState
 
     private struct WarpParams {
         var t: Float
@@ -104,221 +152,159 @@ final class BlendEngine {
         var shakeDelta: SIMD2<Float>
     }
 
-    private static let minSeed: Float = 1e9
-    private struct CacheKey: Hashable {
-        let biasBucket: Int
-        let lowerBound: Int
-        let upperBound: Int
-        let interpolated: Bool
-        let generation: Int
-    }
-    private var resultCache: [CacheKey: CGImage] = [:]
-    private var cacheOrder: [CacheKey] = []
-    private let cacheLimit = 64
-    private var generation = 0
-    private static func biasBucket(_ bias: Float) -> Int {
-        Int((min(max(bias, -1), 1) * 50).rounded())
-    }
-
     init() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw BlendError.metalUnavailable }
-        guard let queue = device.makeCommandQueue() else { throw BlendError.metalUnavailable }
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else { throw BlendError.metalUnavailable }
         guard let library = device.makeDefaultLibrary() else { throw BlendError.libraryLoadFailed }
 
         var cache: CVMetalTextureCache?
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
         guard let textureCache = cache else { throw BlendError.textureAllocationFailed }
 
+        func pipeline(_ name: String) throws -> MTLComputePipelineState {
+            guard let function = library.makeFunction(name: name) else {
+                throw BlendError.kernelNotFound(name)
+            }
+            return try device.makeComputePipelineState(function: function)
+        }
+
         self.device = device
         self.commandQueue = queue
-        self.library = library
         self.textureCache = textureCache
         self.ciContext = CIContext(mtlDevice: device)
-
-        self.accumulatePipeline = try makePipeline(named: "accumulate")
-        self.interpolatePipeline = try makePipeline(named: "accumulateInterpolated")
-        self.resolvePipeline = try makePipeline(named: "resolve")
+        self.clearPipeline = try pipeline("clearAccumulators")
+        self.accumulatePipeline = try pipeline("accumulate")
+        self.interpolatePipeline = try pipeline("accumulateInterpolated")
+        self.resolvePipeline = try pipeline("resolve")
     }
 
-    private func makePipeline(named name: String) throws -> MTLComputePipelineState {
-        guard let function = library.makeFunction(name: name) else {
-            throw BlendError.kernelNotFound(name)
+    // MARK: blending
+
+    /// folds a whole stream. `resolve` the result with any bias, as often as needed.
+    func accumulate(_ feed: BlendFeed,
+                    onFrame: (@Sendable (Int) -> Void)? = nil) throws -> BlendAccumulator {
+        guard let first = try feed.nextStep() else { throw BlendError.noFrames }
+        let acc = try makeAccumulator(width: CVPixelBufferGetWidth(first.frame),
+                                      height: CVPixelBufferGetHeight(first.frame))
+        try add(first, to: acc)
+        onFrame?(acc.frameCount)
+        while let step = try feed.nextStep() {
+            try Task.checkCancellation()
+            try add(step, to: acc)
+            onFrame?(acc.frameCount)
         }
-        return try device.makeComputePipelineState(function: function)
-    }
-    func invalidateCache() {
-        generation += 1
-        resultCache.removeAll(keepingCapacity: true)
-        cacheOrder.removeAll(keepingCapacity: true)
-    }
-
-    /// blends a range of frames
-    func blend(frames: [CVPixelBuffer], range: ClosedRange<Int>, bias: Float,
-               interpolation: BlendInterpolation? = nil) throws -> CGImage {
-        guard !frames.isEmpty else { throw BlendError.noFrames }
-        let lower = max(0, range.lowerBound)
-        let upper = min(frames.count - 1, range.upperBound)
-        guard lower <= upper else { throw BlendError.noFrames }
-
-        let sliced = interpolation?.sliced(to: lower...upper)
-        let key = CacheKey(biasBucket: Self.biasBucket(bias),
-                           lowerBound: lower, upperBound: upper,
-                           interpolated: sliced != nil, generation: generation)
-        if let cached = resultCache[key] { return cached }
-
-        let image = try blend(frames: Array(frames[lower...upper]), bias: bias, interpolation: sliced)
-        store(image, for: key)
-        return image
+        return acc
     }
 
-    private func store(_ image: CGImage, for key: CacheKey) {
-        resultCache[key] = image
-        cacheOrder.append(key)
-        if cacheOrder.count > cacheLimit {
-            let evicted = cacheOrder.removeFirst()
-            resultCache.removeValue(forKey: evicted)
-        }
-    }
-
-    /// blends the bgra frames into a long-exposure img
-    func blend(frames: [CVPixelBuffer], bias: Float,
-               interpolation: BlendInterpolation? = nil) throws -> CGImage {
-        guard let first = frames.first else { throw BlendError.noFrames }
-
-        let width = CVPixelBufferGetWidth(first)
-        let height = CVPixelBufferGetHeight(first)
-
-        let minTex = try makeAccumulator(width: width, height: height, fill: Self.minSeed)
-        let maxTex = try makeAccumulator(width: width, height: height, fill: 0)
-        let sumTex = try makeAccumulator(width: width, height: height, fill: 0)
-
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else {
-            throw BlendError.commandEncodingFailed
-        }
-
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
-            throw BlendError.commandEncodingFailed
-        }
-
-        var dispatchedAny = false
-        for (index, frame) in frames.enumerated() {
-            let next = index + 1 < frames.count ? frames[index + 1] : nil
-            let flow = interpolation.flatMap { index < $0.flows.count ? $0.flows[index] : nil }
-            let shakeDelta = interpolation.flatMap {
-                index < $0.shakeDeltas.count ? $0.shakeDeltas[index] : nil
-            } ?? .zero
-            try encodeAccumulate(frame: frame, next: next, flow: flow, shakeDelta: shakeDelta,
-                                 width: width, height: height,
-                                 minTex: minTex, maxTex: maxTex, sumTex: sumTex,
-                                 on: encoder, barrierBefore: dispatchedAny)
-            dispatchedAny = true
-        }
-        encoder.endEncoding()
-
-        let output = try makeOutputTexture(width: width, height: height)
-        try encodeResolve(minTex: minTex, maxTex: maxTex, sumTex: sumTex,
-                          output: output, bias: bias, on: commandBuffer)
-
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-
-        if commandBuffer.error != nil {
-            throw BlendError.commandEncodingFailed
-        }
-
-        return try cgImage(from: output)
-    }
-
-    /// create build up video
-    func makeAccumulator(width: Int, height: Int) throws -> BlendAccumulator {
-        let minTex = try makeAccumulator(width: width, height: height, fill: Self.minSeed)
-        let maxTex = try makeAccumulator(width: width, height: height, fill: 0)
-        let sumTex = try makeAccumulator(width: width, height: height, fill: 0)
-
-        return BlendAccumulator(width: width, height: height,
-                                minTex: minTex, maxTex: maxTex, sumTex: sumTex)
-    }
-
-    func accumulate(_ frame: CVPixelBuffer, next: CVPixelBuffer?, flow: FlowField?,
-                    shakeDelta: SIMD2<Float>, into acc: BlendAccumulator) throws {
-        guard let commandBuffer = commandQueue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeComputeCommandEncoder() else {
-            throw BlendError.commandEncodingFailed
-        }
-
-        try encodeAccumulate(frame: frame, next: next, flow: flow, shakeDelta: shakeDelta,
-                             width: acc.width, height: acc.height,
-                             minTex: acc.minTex, maxTex: acc.maxTex, sumTex: acc.sumTex,
-                             on: encoder, barrierBefore: false)
-        encoder.endEncoding()
-
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        if commandBuffer.error != nil { throw BlendError.commandEncodingFailed }
-        acc.frameCount += 1
+    /// folds one more frame into `acc`, creating it on the first call.
+    /// Returns nil when the feed is exhausted.
+    func advance(_ acc: BlendAccumulator?, with feed: BlendFeed) throws -> BlendAccumulator? {
+        guard let step = try feed.nextStep() else { return nil }
+        let acc = try acc ?? makeAccumulator(width: CVPixelBufferGetWidth(step.frame),
+                                             height: CVPixelBufferGetHeight(step.frame))
+        try add(step, to: acc)
+        return acc
     }
 
     func resolve(_ acc: BlendAccumulator, bias: Float) throws -> CGImage {
         guard acc.frameCount > 0 else { throw BlendError.noFrames }
-        guard let commandBuffer = commandQueue.makeCommandBuffer() else {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: acc.width, height: acc.height, mipmapped: false)
+        descriptor.usage = [.shaderWrite, .shaderRead]
+        descriptor.storageMode = .shared
+        guard let output = device.makeTexture(descriptor: descriptor) else {
+            throw BlendError.textureAllocationFailed
+        }
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeComputeCommandEncoder() else {
             throw BlendError.commandEncodingFailed
         }
-        
-        let output = try makeOutputTexture(width: acc.width, height: acc.height)
-        try encodeResolve(minTex: acc.minTex, maxTex: acc.maxTex, sumTex: acc.sumTex,
-                          output: output, bias: bias, on: commandBuffer)
-
-
+        encoder.setComputePipelineState(resolvePipeline)
+        encoder.setTextures([acc.minTex, acc.maxTex, acc.sumTex, output], range: 0..<4)
+        var bias = min(max(bias, -1), 1)
+        encoder.setBytes(&bias, length: MemoryLayout<Float>.size, index: 0)
+        dispatch(encoder, pipeline: resolvePipeline, width: acc.width, height: acc.height)
+        encoder.endEncoding()
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        if commandBuffer.error != nil { throw BlendError.commandEncodingFailed }
+        commandBuffer.waitUntilCompleted() // earlier frames share the queue, so they're done too
+        guard commandBuffer.error == nil, !acc.hasFailed else { throw BlendError.commandEncodingFailed }
         return try cgImage(from: output)
     }
 
-    private func encodeAccumulate(frame: CVPixelBuffer, next: CVPixelBuffer?,
-                                  flow: FlowField?, shakeDelta: SIMD2<Float>,
-                                  width: Int, height: Int,
-                                  minTex: MTLTexture, maxTex: MTLTexture, sumTex: MTLTexture,
-                                  on encoder: MTLComputeCommandEncoder,
-                                  barrierBefore: Bool) throws {
-        guard let frameTexture = makeReadTexture(from: frame) else {
+    // MARK: gpu work
+
+    private func makeAccumulator(width: Int, height: Int) throws -> BlendAccumulator {
+        func texture(_ format: MTLPixelFormat) throws -> MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: format, width: width, height: height, mipmapped: false)
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            descriptor.storageMode = .private
+            guard let texture = device.makeTexture(descriptor: descriptor) else {
+                throw BlendError.textureAllocationFailed
+            }
+            return texture
+        }
+        // half floats are plenty for min/max; only the running sum needs 32 bits
+        let acc = BlendAccumulator(width: width, height: height,
+                                   minTex: try texture(.rgba16Float),
+                                   maxTex: try texture(.rgba16Float),
+                                   sumTex: try texture(.rgba32Float))
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeComputeCommandEncoder() else {
+            throw BlendError.commandEncodingFailed
+        }
+        encoder.setComputePipelineState(clearPipeline)
+        encoder.setTextures([acc.minTex, acc.maxTex, acc.sumTex], range: 0..<3)
+        dispatch(encoder, pipeline: clearPipeline, width: width, height: height)
+        encoder.endEncoding()
+        commandBuffer.commit()
+        return acc
+    }
+
+    /// one GPU job per frame: small enough that iOS never aborts it for running long.
+    private func add(_ step: BlendFeed.Step, to acc: BlendAccumulator) throws {
+        guard let frame = texture(from: step.frame, format: .bgra8Unorm) else {
             throw BlendError.textureAllocationFailed
         }
-        if barrierBefore { encoder.memoryBarrier(scope: .textures) }
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeComputeCommandEncoder() else {
+            throw BlendError.commandEncodingFailed
+        }
+        // CVMetalTextures must outlive the GPU work that reads them
+        var retained: [AnyObject] = [frame.owner, step.frame]
 
         encoder.setComputePipelineState(accumulatePipeline)
-        encoder.setTexture(frameTexture, index: 0)
-        encoder.setTexture(minTex, index: 1)
-        encoder.setTexture(maxTex, index: 2)
-        encoder.setTexture(sumTex, index: 3)
+        encoder.setTextures([frame.texture, acc.minTex, acc.maxTex, acc.sumTex], range: 0..<4)
+        dispatch(encoder, pipeline: accumulatePipeline, width: acc.width, height: acc.height)
 
-        dispatch(encoder, pipeline: accumulatePipeline, width: width, height: height)
+        if let next = step.next, let flow = step.flow,
+           let nextTexture = texture(from: next, format: .bgra8Unorm),
+           let flowTexture = texture(from: flow.buffer, format: .rg16Float) {
+            retained += [nextTexture.owner, flowTexture.owner, next, flow.buffer]
+            let flowScale = Float(acc.width) / Float(flow.measuredWidth)
+            let samples = Self.sampleCount(for: flow, flowScale: flowScale)
 
-        guard let next, let flow,
-              let flowTexture = makeFlowTexture(from: flow.buffer),
-              let nextTexture = makeReadTexture(from: next)
-        else { return }
-
-        let flowScale = Float(width) / Float(flow.measuredWidth)
-        let samples = Self.sampleCount(for: flow, flowScale: flowScale)
-
-        encoder.setComputePipelineState(interpolatePipeline)
-        encoder.setTexture(frameTexture, index: 0)
-        encoder.setTexture(nextTexture, index: 1)
-        encoder.setTexture(flowTexture, index: 2)
-        encoder.setTexture(minTex, index: 3)
-        encoder.setTexture(maxTex, index: 4)
-        encoder.setTexture(sumTex, index: 5)
-
-        for k in 1...samples {
-            encoder.memoryBarrier(scope: .textures)
-            var params = WarpParams(
-                t: Float(k) / Float(samples + 1),
-                flowScale: flowScale,
-                shakeDelta: shakeDelta)
-            encoder.setBytes(&params, length: MemoryLayout<WarpParams>.stride, index: 0)
-            dispatch(encoder, pipeline: interpolatePipeline, width: width, height: height)
+            encoder.setComputePipelineState(interpolatePipeline)
+            encoder.setTextures([frame.texture, nextTexture.texture, flowTexture.texture,
+                                 acc.minTex, acc.maxTex, acc.sumTex], range: 0..<6)
+            for k in 1...samples {
+                encoder.memoryBarrier(scope: .textures)
+                var params = WarpParams(t: Float(k) / Float(samples + 1),
+                                        flowScale: flowScale, shakeDelta: step.shakeDelta)
+                encoder.setBytes(&params, length: MemoryLayout<WarpParams>.stride, index: 0)
+                dispatch(encoder, pipeline: interpolatePipeline, width: acc.width, height: acc.height)
+            }
         }
+        encoder.endEncoding()
+
+        acc.inFlight.wait()
+        commandBuffer.addCompletedHandler { [retained] buffer in
+            withExtendedLifetime(retained) { acc.finishFrame(error: buffer.error) }
+        }
+        commandBuffer.commit()
+        acc.frameCount += 1
+        // otherwise the cache holds on to about a second of finished frames: 500 MB at 4K
+        CVMetalTextureCacheFlush(textureCache, 0)
     }
 
     private static func sampleCount(for flow: FlowField, flowScale: Float) -> Int {
@@ -328,121 +314,30 @@ final class BlendEngine {
         return min(BlendInterpolation.maxSamplesPerGap, max(1, ideal))
     }
 
-    private func encodeResolve(minTex: MTLTexture, maxTex: MTLTexture, sumTex: MTLTexture,
-                               output: MTLTexture, bias: Float, on commandBuffer: MTLCommandBuffer) throws {
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
-            throw BlendError.commandEncodingFailed
-        }
-        encoder.setComputePipelineState(resolvePipeline)
-        encoder.setTexture(minTex, index: 0)
-        encoder.setTexture(maxTex, index: 1)
-        encoder.setTexture(sumTex, index: 2)
-        encoder.setTexture(output, index: 3)
-        var b = min(max(bias, -1), 1)
-        encoder.setBytes(&b, length: MemoryLayout<Float>.size, index: 0)
-        dispatch(encoder, pipeline: resolvePipeline, width: output.width, height: output.height)
-        encoder.endEncoding()
-    }
-
-    private func dispatch(_ encoder: MTLComputeCommandEncoder, pipeline: MTLComputePipelineState, width: Int, height: Int) {
+    private func dispatch(_ encoder: MTLComputeCommandEncoder, pipeline: MTLComputePipelineState,
+                          width: Int, height: Int) {
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
-        let threadsPerGroup = MTLSize(width: w, height: h, depth: 1)
-        let groups = MTLSize(width: (width + w - 1) / w,
-                             height: (height + h - 1) / h,
-                             depth: 1)
-        encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threadsPerGroup)
+        encoder.dispatchThreadgroups(
+            MTLSize(width: (width + w - 1) / w, height: (height + h - 1) / h, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
     }
 
-    private func makeAccumulator(width: Int, height: Int, fill: Float) throws -> MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-        guard let texture = device.makeTexture(descriptor: descriptor) else {
-            throw BlendError.textureAllocationFailed
-        }
-        try fillTexture(texture, with: fill)
-        return texture
-    }
-
-    private func fillTexture(_ texture: MTLTexture, with value: Float) throws {
-        guard let commandBuffer = commandQueue.makeCommandBuffer(),
-              let blit = commandBuffer.makeBlitCommandEncoder() else {
-            throw BlendError.commandEncodingFailed
-        }
-        let bytesPerRow = texture.width * MemoryLayout<Float>.size * 4
-        let length = bytesPerRow * texture.height
-        guard let seedBuffer = device.makeBuffer(length: length, options: .storageModeShared) else {
-            throw BlendError.textureAllocationFailed
-        }
-        if value == 0 {
-            memset(seedBuffer.contents(), 0, length)
-        } else {
-            let floats = seedBuffer.contents().bindMemory(to: Float.self, capacity: length / MemoryLayout<Float>.size)
-            for i in 0..<(length / MemoryLayout<Float>.size) { floats[i] = value }
-        }
-        blit.copy(from: seedBuffer, sourceOffset: 0,
-                  sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: length,
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: texture, destinationSlice: 0, destinationLevel: 0,
-                  destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.endEncoding()
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-    }
-
-    private func makeOutputTexture(width: Int, height: Int) throws -> MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.shaderWrite, .shaderRead]
-        descriptor.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: descriptor) else {
-            throw BlendError.textureAllocationFailed
-        }
-        return texture
-    }
-
-    private func makeReadTexture(from buffer: CVPixelBuffer) -> MTLTexture? {
-        let width = CVPixelBufferGetWidth(buffer)
-        let height = CVPixelBufferGetHeight(buffer)
+    private func texture(from buffer: CVPixelBuffer,
+                         format: MTLPixelFormat) -> (texture: MTLTexture, owner: CVMetalTexture)? {
         var cvTexture: CVMetalTexture?
         let status = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, textureCache, buffer, nil,
-            .bgra8Unorm, width, height, 0, &cvTexture)
+            kCFAllocatorDefault, textureCache, buffer, nil, format,
+            CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0, &cvTexture)
         guard status == kCVReturnSuccess, let cvTexture,
-              let texture = CVMetalTextureGetTexture(cvTexture) else {
-            return nil
-        }
-        return texture
-    }
-
-    private func makeFlowTexture(from buffer: CVPixelBuffer) -> MTLTexture? {
-        let width = CVPixelBufferGetWidth(buffer)
-        let height = CVPixelBufferGetHeight(buffer)
-        var cvTexture: CVMetalTexture?
-        let status = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, textureCache, buffer, nil,
-            .rg16Float, width, height, 0, &cvTexture)
-        guard status == kCVReturnSuccess, let cvTexture,
-              let texture = CVMetalTextureGetTexture(cvTexture) else {
-            return nil
-        }
-        return texture
-    }
-
-
-
-    /// renders one frame for for the before state
-    func render(frame: CVPixelBuffer) throws -> CGImage {
-        try blend(frames: [frame], bias: 0)
+              let texture = CVMetalTextureGetTexture(cvTexture) else { return nil }
+        return (texture, cvTexture)
     }
 
     private func cgImage(from texture: MTLTexture) throws -> CGImage {
-        let ciImage = CIImage(mtlTexture: texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
-        guard let ciImage else { throw BlendError.imageReadbackFailed }
-
-
+        guard let ciImage = CIImage(mtlTexture: texture, options: [
+            .colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!
+        ]) else { throw BlendError.imageReadbackFailed }
         let flipped = ciImage.transformed(by: CGAffineTransform(scaleX: 1, y: -1)
             .translatedBy(x: 0, y: -ciImage.extent.height))
         guard let cg = ciContext.createCGImage(flipped, from: flipped.extent) else {

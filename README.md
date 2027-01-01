@@ -119,4 +119,6 @@ landing/
 
 ## Setup Instructions: 
 
-Go to the [latest release](https://github.com/jameshou28/long-exposures/releases/) and follow the instructions there.  
+Get Lapse on the [App Store](https://apps.apple.com/app/id6846951534).
+
+To sideload it instead, go to the [latest release](https://github.com/jameshou28/long-exposures/releases/) and follow the instructions there.  

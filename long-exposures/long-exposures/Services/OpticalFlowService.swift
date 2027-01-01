@@ -23,15 +23,8 @@ nonisolated struct OpticalFlowService: Sendable {
         guard frames.count > 1 else { return [] }
         // downsample each frame once
         let small = frames.map { downsample($0, using: context) }
-        let fields = (0..<(frames.count - 1)).map { flow(from: small[$0], to: small[$0 + 1]) }
+        let fields = (0..<(frames.count - 1)).map { Task.isCancelled ? nil : flow(from: small[$0], to: small[$0 + 1]) }
         return fields
-    }
-
-    func flowsOffActor(for frames: [CVPixelBuffer], using context: CIContext) async -> [FlowField?] {
-        let box = PixelBufferBox(buffers: frames)
-        return await Task.detached(priority: .userInitiated) {
-            self.flows(for: box.buffers, using: context)
-        }.value
     }
 
     private func flow(from earlier: CVPixelBuffer, to later: CVPixelBuffer) -> FlowField? {
@@ -115,14 +108,7 @@ nonisolated struct OpticalFlowService: Sendable {
         let targetWidth = max(1, Int(CGFloat(width) * scale))
         let targetHeight = max(1, Int(CGFloat(height) * scale))
 
-        var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, targetWidth, targetHeight,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        guard let target = output else { return buffer }
+        guard let target = CVPixelBuffer.bgra(width: targetWidth, height: targetHeight) else { return buffer }
 
         let ci = CIImage(cvPixelBuffer: buffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         context.render(ci, to: target)

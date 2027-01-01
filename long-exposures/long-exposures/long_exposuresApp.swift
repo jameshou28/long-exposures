@@ -17,6 +17,9 @@ struct long_exposuresApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                #if DEBUG
+                .task { await PipelineCheck.runIfRequested() }
+                #endif
         }
     }
 }

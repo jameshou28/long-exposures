@@ -2,160 +2,133 @@
 //  LibraryView.swift
 //  long-exposures
 //
-//  The in-app gallery of saved long exposures. Grid of thumbnails;
-//  tapping one opens a detail view to share, save to Photos, or delete.
+//  The grid of saved exposures on the home screen, and the full-screen view of one.
 //
 
 import SwiftUI
 
-struct LibraryView: View {
+struct LibraryGrid: View {
 
-    @Bindable var library: LibraryStore
+    let library: LibraryStore
+    let onEdit: (Exposure) -> Void
     @State private var selected: Exposure?
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 4)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
-        Group {
-            if library.exposures.isEmpty {
-                emptyState
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(library.exposures) { exposure in
-                            thumbnail(for: exposure)
-                                .onTapGesture { selected = exposure }
-                        }
-                    }
-                    .padding(4)
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 2) {
+                ForEach(library.exposures) { exposure in
+                    Button { selected = exposure } label: { LibraryCell(url: library.imageURL(for: exposure)) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(exposure.mode.capitalized), \(exposure.frameCount) frames, "
+                                            + exposure.createdAt.formatted(date: .abbreviated, time: .shortened))
                 }
             }
         }
-        .navigationTitle("Library")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selected) { exposure in
-            ExposureDetailView(library: library, exposure: exposure)
-        }
+        .fullScreenCover(item: $selected) { ExposureDetailView(library: library, exposure: $0, onEdit: onEdit) }
     }
+}
 
-    private func thumbnail(for exposure: Exposure) -> some View {
-        Group {
-            if let image = library.image(for: exposure) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Color.secondary.opacity(0.2)
+private struct LibraryCell: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Theme.panel
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
             }
-        }
-        .frame(height: 110)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "photo.stack")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-            Text("No saved exposures yet")
-                .font(.headline)
-            Text("Blend a Live Photo and tap Save to add it here.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding()
+            .clipped()
+            .contentShape(Rectangle())
+            .task(id: url) { image = await LibraryStore.thumbnail(at: url) }
     }
 }
 
 struct ExposureDetailView: View {
 
-    @Bindable var library: LibraryStore
+    let library: LibraryStore
     let exposure: Exposure
+    let onEdit: (Exposure) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    @State private var isSharing = false
+    @State private var image: UIImage?
     @State private var saveMessage: String?
-    @State private var isSavingToPhotos = false
-
-    private var image: UIImage? { library.image(for: exposure) }
+    @State private var isSaving = false
+    @State private var isConfirmingDelete = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal)
-                }
-
-                Text("\(exposure.mode.capitalized) · \(exposure.frameCount) frames")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                if let saveMessage {
-                    Text(saveMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 12) {
-                    Button {
-                        Task { await saveToPhotos() }
-                    } label: {
-                        Label("Save to Photos", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isSavingToPhotos)
-
-                    Button {
-                        isSharing = true
-                    } label: {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.horizontal)
-
+        VStack(spacing: 0) {
+            HStack {
+                IconButton(systemName: "xmark", label: "Close") { dismiss() }
                 Spacer()
+                IconButton(systemName: "trash", label: "Delete") { isConfirmingDelete = true }
             }
-            .padding(.top)
-            .navigationTitle("Exposure")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
+            .padding(.horizontal, 8)
+
+            ZStack {
+                Color.black
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .accessibilityLabel("Saved exposure")
+                } else {
+                    ProgressView()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) {
-                        library.delete(exposure)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 14) {
+                HStack {
+                    Text(exposure.mode.capitalized)
+                    Spacer()
+                    Text("\(exposure.frameCount) frames").foregroundStyle(Theme.inkMuted)
+                    Text(exposure.createdAt, format: .dateTime.day().month().year()).foregroundStyle(Theme.inkMuted)
+                }
+                .font(.footnote.monospacedDigit())
+
+                if library.clipURL(for: exposure) != nil {
+                    Button("Edit") {
                         dismiss()
-                    } label: {
-                        Image(systemName: "trash")
+                        onEdit(exposure)
                     }
-                    .accessibilityLabel("Delete exposure")
+                    .buttonStyle(PrimaryButtonStyle())
+                }
+                HStack(spacing: 10) {
+                    Button("Save to Photos") { Task { await saveToPhotos() } }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(isSaving || image == nil)
+                    ShareLink(item: library.imageURL(for: exposure)) { Text("Share") }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+                if let saveMessage {
+                    Text(saveMessage).font(.footnote).foregroundStyle(Theme.inkMuted)
                 }
             }
-            .sheet(isPresented: $isSharing) {
-                if let image { ShareSheet(items: [image]) }
+            .padding(20)
+        }
+        .background(Theme.base)
+        .task { image = library.image(for: exposure) }
+        .confirmationDialog("Delete this exposure?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                library.delete(exposure)
+                dismiss()
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's removed from Lapse. Copies in Photos stay.")
         }
     }
 
     private func saveToPhotos() async {
         guard let cgImage = image?.cgImage else { return }
-        isSavingToPhotos = true
-        defer { isSavingToPhotos = false }
+        isSaving = true
+        defer { isSaving = false }
         do {
             try await ExportService.saveToPhotos(cgImage)
             saveMessage = "Saved to Photos."
         } catch {
-            saveMessage = "Save failed: \(error.localizedDescription)"
+            saveMessage = "Couldn't save. \(error.localizedDescription)"
         }
     }
 }

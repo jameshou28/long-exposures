@@ -11,13 +11,34 @@ import SwiftUI
 struct SettingsView: View {
 
     @Bindable var settings: AppSettings
+    let library: LibraryStore
     /// Re-opens the first-launch intro.
     var onShowOnboarding: () -> Void = {}
 
+    @Environment(\.dismiss) private var dismiss
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+
     var body: some View {
+        NavigationStack {
+            form
+                .scrollContentBackground(.hidden)
+                .background(Theme.base)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
-                Picker("Blend mode", selection: $settings.defaultMode) {
+                Picker("Blend", selection: $settings.defaultMode) {
                     ForEach(BlendMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
@@ -34,6 +55,14 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Keep clips for editing", isOn: $settings.keepsClips)
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Lets you open a saved exposure and change it. Kept clips use \(library.clipBytes.formatted(.byteCount(style: .file))). Deleting an exposure deletes its clip.")
+            }
+
+            Section {
                 Button {
                     onShowOnboarding()
                 } label: {
@@ -42,6 +71,7 @@ struct SettingsView: View {
             }
 
             Section("About") {
+                LabeledContent("Version", value: version)
                 LabeledContent("Processing", value: "On device")
                 LabeledContent("Data collected", value: "None")
                 LabeledContent("Made by", value: "James Hou")
@@ -57,7 +87,5 @@ struct SettingsView: View {
                 }
             }
         }
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -1,98 +1,131 @@
 //
 //  FrameStore.swift
 //  long-exposures
-// 
-// store frames
+//
+//  The clip being edited: small preview frames in memory, the video itself on
+//  disk. Hands out streams of processed frames (aligned, exposure matched).
 //
 
 import Foundation
+import AVFoundation
 import CoreVideo
 import CoreImage
 import Observation
 import UIKit
 
+/// Frames pulled one at a time by a single consumer.
+nonisolated final class FrameStream: @unchecked Sendable {
+    private let pull: () throws -> CVPixelBuffer?
+    init(_ pull: @escaping () throws -> CVPixelBuffer?) { self.pull = pull }
+    func next() throws -> CVPixelBuffer? { try autoreleasepool { try pull() } }
+}
+
+/// One per clip, never reused: measurements finish on their own schedule, and a
+/// late result must not land in the next clip's caches.
 @Observable
 @MainActor
 final class FrameStore {
 
-    /// raw imported frames
-    private(set) var fullResolutionFrames: [CVPixelBuffer] = []
     private(set) var previewFrames: [CVPixelBuffer] = []
-
     private(set) var isRegistered = false
     private(set) var isNormalized = false
     private(set) var isInterpolated = false
 
-    static let previewLongEdge: CGFloat = 720
+    @ObservationIgnored private var sourceURL: URL?
+    @ObservationIgnored private var times: [CMTime] = []
 
-    @ObservationIgnored private let ciContext = CIContext()
+    // every frame is different, so cached intermediates would only cost memory
+    @ObservationIgnored private let ciContext = CIContext(options: [.cacheIntermediates: false])
     @ObservationIgnored private let registration = RegistrationService()
     @ObservationIgnored private let normalization = NormalizationService()
     @ObservationIgnored private let opticalFlow = OpticalFlowService()
-    @ObservationIgnored private var flowCache: [FlowField?]?
     @ObservationIgnored private var transformCache: [Int: [FrameTransform]] = [:]
+    // measured once per clip; edits made meanwhile wait for the same pass
+    @ObservationIgnored private var flowPass: Task<[FlowField?], Never>?
+    @ObservationIgnored private var meanPass: Task<[SIMD3<Float>], Never>?
 
-    func ingest(frames: [CVPixelBuffer]) {
-        fullResolutionFrames = frames
-        previewFrames = frames.map { downsample($0) }
-        transformCache.removeAll()
-        flowCache = nil
-        isRegistered = false
-        isNormalized = false
-        isInterpolated = false
+    /// takes ownership of the clip's file if it's a temp file; `close()` deletes it.
+    init(_ clip: ImportedClip) {
+        sourceURL = clip.url
+        times = clip.times
+        previewFrames = clip.previews
     }
 
-    func clear() {
-        fullResolutionFrames = []
+    func close() {
+        if let sourceURL { ImportService.removeTempFile(sourceURL) }
+        sourceURL = nil
         previewFrames = []
+        discardMeasurements()
+    }
+
+    /// keeps the clip for later editing. Returns the frame times within the copy.
+    func keepClip(at destination: URL) async throws -> [Double]? {
+        guard let sourceURL else { return nil }
+        return try await ImportService.keepClip(sourceURL, times: times.map(\.seconds), at: destination)
+    }
+
+    func discardMeasurements() {
+        flowPass?.cancel()
+        flowPass = nil
+        meanPass?.cancel()
+        meanPass = nil
         transformCache.removeAll()
-        flowCache = nil
-        isRegistered = false
-        isNormalized = false
-        isInterpolated = false
     }
 
-    func setRegistration(enabled: Bool) {
-        isRegistered = enabled
-    }
+    func setRegistration(enabled: Bool) { isRegistered = enabled }
+    func setNormalization(enabled: Bool) { isNormalized = enabled }
+    func setInterpolation(enabled: Bool) { isInterpolated = enabled }
 
-    func setNormalization(enabled: Bool) {
-        isNormalized = enabled
-    }
-
-    func setInterpolation(enabled: Bool) {
-        isInterpolated = enabled
-    }
-
-    /// returns the preview-res frames for range
-    func previewFrames(for range: ClosedRange<Int>) async -> [CVPixelBuffer] {
-        await frames(previewFrames, for: range)
-    }
-
-    /// Returns the full-res frames for range (for export)
-    func fullResolutionFrames(for range: ClosedRange<Int>) async -> [CVPixelBuffer] {
-        await frames(fullResolutionFrames, for: range)
-    }
-
-    private func frames(_ source: [CVPixelBuffer], for range: ClosedRange<Int>) async -> [CVPixelBuffer] {
-        let lower = max(0, range.lowerBound)
-        let upper = min(source.count - 1, range.upperBound)
-        guard lower <= upper else { return [] }
-        var slice = Array(source[lower...upper])
-        guard slice.count > 1, (isRegistered || isNormalized) else { return slice }
-
-        let absoluteReference = lower + RegistrationService.referenceIndex(frameCount: slice.count)
-        let sliceReference = RegistrationService.referenceIndex(frameCount: slice.count)
-
-        if isRegistered {
-            let transforms = await transforms(reference: absoluteReference)
-            slice = await registration.alignedSlice(of: source, range: lower...upper,
-                                                    transforms: transforms, context: ciContext)
+    /// preview-res frames for range, processed as they are pulled.
+    func previewStream(for range: ClosedRange<Int>) async -> FrameStream {
+        // taken before the await: closing the editor empties `previewFrames` meanwhile
+        let box = PixelBufferBox(buffers: Array(previewFrames[range]))
+        let process = await processor(for: range)
+        var index = 0
+        return FrameStream {
+            guard index < box.buffers.count else { return nil }
+            defer { index += 1 }
+            return process(box.buffers[index], range.lowerBound + index)
         }
-        if isNormalized {
-            slice = await normalization.normalize(slice, reference: sliceReference, using: ciContext)
+    }
+
+    /// the same frames re-read from the clip, at full res or capped to `longEdgeCap`.
+    func fullResolutionStream(for range: ClosedRange<Int>, longEdgeCap: CGFloat?) async throws -> FrameStream {
+        guard let sourceURL else { throw ImportError.noFrames }
+        let wanted = times[range].map(\.seconds)
+        let process = await processor(for: range)
+        let reader = try await ClipReader(url: sourceURL, picks: wanted, end: (wanted.last ?? 0) + 0.05,
+                                          longEdgeCap: longEdgeCap, context: ciContext)
+        var index = 0
+        return FrameStream {
+            guard index < wanted.count else { return nil }
+            guard let (buffer, _) = try reader.nextFrame(from: wanted[index]) else {
+                throw ImportError.readerFailed("the clip ended early")
+            }
+            defer { index += 1 }
+            return process(buffer, range.lowerBound + index)
         }
-        return slice
+    }
+
+    /// align + exposure match for one frame, measured on previews and applied at any size.
+    private func processor(for range: ClosedRange<Int>) async
+        -> (CVPixelBuffer, Int) -> CVPixelBuffer {
+        let reference = range.lowerBound + RegistrationService.referenceIndex(frameCount: range.count)
+        let transforms = isRegistered && range.count > 1 ? await transforms(reference: reference) : nil
+        let means = isNormalized && range.count > 1 ? await exposureMeans() : nil
+        let (registration, normalization, context) = (registration, normalization, ciContext)
+
+        return { buffer, index in
+            var frame = buffer
+            if let transforms {
+                frame = registration.apply(transforms[index], to: frame, using: context)
+            }
+            if let means {
+                let gain = normalization.gain(from: means[index], to: means[reference])
+                frame = normalization.apply(gain, to: frame, using: context)
+            }
+            return frame
+        }
     }
 
     /// smooth motion
@@ -103,24 +136,28 @@ final class FrameStore {
 
         var shakeDeltas: [SIMD2<Float>] = []
         if isRegistered {
-            let lower = max(0, range.lowerBound)
-            let upper = min(previewFrames.count - 1, range.upperBound)
-            guard lower <= upper else { return nil }
-            let reference = lower + RegistrationService.referenceIndex(frameCount: upper - lower + 1)
+            let reference = range.lowerBound + RegistrationService.referenceIndex(frameCount: range.count)
             let transforms = await transforms(reference: reference)
             shakeDeltas = Self.shakeDeltas(from: transforms, matching: flows)
         }
-        return BlendInterpolation(flows: flows, shakeDeltas: shakeDeltas)
+        return BlendInterpolation(flows: flows, shakeDeltas: shakeDeltas).sliced(to: range)
     }
 
     private func flowFields() async -> [FlowField?] {
-        if let flowCache { return flowCache }
-        let computed = await opticalFlow.flowsOffActor(for: previewFrames, using: ciContext)
-        flowCache = computed
-        return computed
+        if let flowPass { return await flowPass.value }
+        let (box, service, context) = (PixelBufferBox(buffers: previewFrames), opticalFlow, ciContext)
+        let pass = Task.detached(priority: .userInitiated) { service.flows(for: box.buffers, using: context) }
+        flowPass = pass
+        return await pass.value
     }
 
-
+    private func exposureMeans() async -> [SIMD3<Float>] {
+        if let meanPass { return await meanPass.value }
+        let (box, service, context) = (PixelBufferBox(buffers: previewFrames), normalization, ciContext)
+        let pass = Task.detached(priority: .userInitiated) { service.means(for: box.buffers, using: context) }
+        meanPass = pass
+        return await pass.value
+    }
 
     private static func shakeDeltas(from transforms: [FrameTransform],
                                     matching flows: [FlowField?]) -> [SIMD2<Float>] {
@@ -143,43 +180,29 @@ final class FrameStore {
     private func transforms(reference: Int) async -> [FrameTransform] {
         if let cached = transformCache[reference] { return cached }
         let computed = await registration.transformsOffActor(for: previewFrames, reference: reference)
-        transformCache[reference] = computed
+        if !Task.isCancelled { transformCache[reference] = computed } // a cancelled pass is incomplete
         return computed
     }
 
-    func makeThumbnails(longEdge: CGFloat = 96) -> [UIImage] {
-        previewFrames.map { buffer in
-            let width = CVPixelBufferGetWidth(buffer)
-            let height = CVPixelBufferGetHeight(buffer)
-            let scale = min(1.0, longEdge / CGFloat(max(width, height)))
-            let ci = CIImage(cvPixelBuffer: buffer)
-                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            guard let cg = ciContext.createCGImage(ci, from: ci.extent) else {
-                return UIImage()
-            }
-            return UIImage(cgImage: cg)
+    /// one untouched preview frame, for the before/after compare.
+    func previewImage(at index: Int) -> UIImage? {
+        guard previewFrames.indices.contains(index) else { return nil }
+        return image(from: previewFrames[index], longEdge: ImportService.previewLongEdge)
+    }
+
+    /// evenly spaced thumbnails for the timeline.
+    func makeThumbnails(count: Int = 12, longEdge: CGFloat = 160) -> [UIImage] {
+        guard !previewFrames.isEmpty else { return [] }
+        return (0..<count).compactMap { slot in
+            let index = Int((Double(slot) + 0.5) / Double(count) * Double(previewFrames.count))
+            return image(from: previewFrames[min(index, previewFrames.count - 1)], longEdge: longEdge)
         }
     }
 
-    private func downsample(_ buffer: CVPixelBuffer) -> CVPixelBuffer {
-        let width = CVPixelBufferGetWidth(buffer)
-        let height = CVPixelBufferGetHeight(buffer)
-        let longEdge = max(width, height)
-        let scale = min(1.0, Self.previewLongEdge / CGFloat(longEdge))
-        let targetWidth = max(1, Int(CGFloat(width) * scale))
-        let targetHeight = max(1, Int(CGFloat(height) * scale))
-
-        var output: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
-        ]
-        CVPixelBufferCreate(kCFAllocatorDefault, targetWidth, targetHeight,
-                            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &output)
-        guard let target = output else { return buffer }
-
-        let ci = CIImage(cvPixelBuffer: buffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        ciContext.render(ci, to: target)
-        return target
+    private func image(from buffer: CVPixelBuffer, longEdge: CGFloat) -> UIImage? {
+        let source = CIImage(cvPixelBuffer: buffer)
+        let scale = min(1, longEdge / max(source.extent.width, source.extent.height))
+        let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return ciContext.createCGImage(scaled, from: scaled.extent.integral).map { UIImage(cgImage: $0) }
     }
 }

@@ -2,114 +2,132 @@
 //  TimelineStrip.swift
 //  long-exposures
 //
-//  A strip of frame thumbnails with two range handles. Dragging a
-//  handle changes which frames blend. The selection band dims the excluded
-//  frames so the included range reads clearly.
+//  A strip of thumbnails with two range handles. The handles sit outside the
+//  range they mark, so they can't cover each other however short it gets.
 //
 
 import SwiftUI
 
 struct TimelineStrip: View {
 
+    /// evenly spaced pictures; independent of how many positions there are
     let thumbnails: [UIImage]
+    let count: Int
     @Binding var selectionStart: Int
     @Binding var selectionEnd: Int
+    /// what VoiceOver reads for a position
+    var valueLabel: (Int) -> String = { "Frame \($0 + 1)" }
 
-    private let thumbHeight: CGFloat = 56
-    private let handleWidth: CGFloat = 14
+    private let height: CGFloat = 60
+    private let handleWidth: CGFloat = 16
+    fileprivate static let touchWidth: CGFloat = 44
 
     var body: some View {
         GeometryReader { geo in
-            let count = max(thumbnails.count, 1)
-            let slotWidth = geo.size.width / CGFloat(count)
-            let lower = CGFloat(min(selectionStart, selectionEnd))
-            let upper = CGFloat(max(selectionStart, selectionEnd))
+            let width = max(1, geo.size.width - handleWidth * 2)
+            let slot = width / CGFloat(max(count, 1))
+            let lower = CGFloat(selectionStart) * slot
+            let upper = CGFloat(selectionEnd + 1) * slot
 
-            ZStack(alignment: .leading) {
-                thumbnailRow(slotWidth: slotWidth)
-                dimming(lower: lower, upper: upper, slotWidth: slotWidth, height: geo.size.height)
-                selectionBorder(lower: lower, upper: upper, slotWidth: slotWidth, height: geo.size.height)
+            ZStack(alignment: .topLeading) {
+                thumbnailRow(width: width)
+                    .overlay(alignment: .leading) { scrim.frame(width: lower) }
+                    .overlay(alignment: .trailing) { scrim.frame(width: max(0, width - upper)) }
+                    .offset(x: handleWidth)
 
-                handle(forStart: true, slotWidth: slotWidth, count: count, height: geo.size.height)
-                handle(forStart: false, slotWidth: slotWidth, count: count, height: geo.size.height)
+                // the frame joining the two handles
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(.tint, lineWidth: 3)
+                    .frame(width: upper - lower + handleWidth * 2, height: height)
+                    .offset(x: lower)
+                    .allowsHitTesting(false)
+
+                handle(isStart: true, slot: slot)
+                    .offset(x: lower + handleWidth - Self.touchWidth)
+                handle(isStart: false, slot: slot)
+                    .offset(x: upper + handleWidth)
             }
         }
-        .frame(height: thumbHeight)
+        .frame(height: height)
+        .sensoryFeedback(.selection, trigger: selectionStart)
+        .sensoryFeedback(.selection, trigger: selectionEnd)
     }
 
-    private func thumbnailRow(slotWidth: CGFloat) -> some View {
+    private var scrim: some View {
+        Theme.base.opacity(0.7).allowsHitTesting(false)
+    }
+
+    private func thumbnailRow(width: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(thumbnails.enumerated()), id: \.offset) { _, image in
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: slotWidth, height: thumbHeight)
+                    .frame(width: width / CGFloat(max(thumbnails.count, 1)), height: height)
                     .clipped()
             }
         }
+        .frame(width: width, height: height)
+        .background(Theme.panel)
+        .accessibilityHidden(true)
     }
 
-    private func dimming(lower: CGFloat, upper: CGFloat, slotWidth: CGFloat, height: CGFloat) -> some View {
-        // Two scrims over the excluded leading and trailing regions.
-        HStack(spacing: 0) {
-            Color.black.opacity(0.55)
-                .frame(width: lower * slotWidth)
-            Color.clear
-                .frame(width: (upper - lower + 1) * slotWidth)
-            Color.black.opacity(0.55)
+    private func handle(isStart: Bool, slot: CGFloat) -> some View {
+        StripHandle(isStart: isStart, index: isStart ? selectionStart : selectionEnd, count: count,
+                    slot: slot, size: CGSize(width: handleWidth, height: height), valueLabel: valueLabel) {
+            set(isStart: isStart, to: $0)
         }
-        .allowsHitTesting(false)
     }
 
-    private func selectionBorder(lower: CGFloat, upper: CGFloat, slotWidth: CGFloat, height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 6)
-            .stroke(Color.accentColor, lineWidth: 2.5)
-            .frame(width: (upper - lower + 1) * slotWidth, height: height)
-            .offset(x: lower * slotWidth)
-            .allowsHitTesting(false)
+    private func set(isStart: Bool, to index: Int) {
+        if isStart {
+            selectionStart = min(max(index, 0), selectionEnd)
+        } else {
+            selectionEnd = max(min(index, count - 1), selectionStart)
+        }
     }
+}
 
-    private func handle(forStart isStart: Bool, slotWidth: CGFloat, count: Int, height: CGFloat) -> some View {
-        let index = isStart ? min(selectionStart, selectionEnd) : max(selectionStart, selectionEnd)
-        // Start handle sits at the leading edge of its slot; end handle at the trailing edge.
-        let centerX = isStart
-            ? CGFloat(index) * slotWidth
-            : CGFloat(index + 1) * slotWidth
+private struct StripHandle: View {
 
-        return RoundedRectangle(cornerRadius: 4)
-            .fill(Color.accentColor)
-            .frame(width: handleWidth, height: height + 8)
-            .overlay(
-                Capsule()
-                    .fill(.white.opacity(0.9))
-                    .frame(width: 2, height: height * 0.4)
-            )
-            // Visual handle stays 14pt; expand the touch target to HIG's 44pt minimum.
-            .contentShape(Rectangle().inset(by: -(44 - handleWidth) / 2))
-            .position(x: centerX, y: height / 2)
+    let isStart: Bool
+    let index: Int
+    let count: Int
+    let slot: CGFloat
+    let size: CGSize
+    let valueLabel: (Int) -> String
+    let move: (Int) -> Void
+
+    /// where this handle was when the drag began. Resets itself however the drag ends.
+    @GestureState private var origin: Int?
+
+    var body: some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isStart ? 6 : 0, bottomLeadingRadius: isStart ? 6 : 0,
+            bottomTrailingRadius: isStart ? 0 : 6, topTrailingRadius: isStart ? 0 : 6)
+            .fill(.tint)
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                Image(systemName: isStart ? "chevron.compact.left" : "chevron.compact.right")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.base)
+            }
+            // the touch target grows outward, away from the other handle
+            .frame(width: TimelineStrip.touchWidth, alignment: isStart ? .trailing : .leading)
+            .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($origin) { _, origin, _ in origin = origin ?? index }
                     .onChanged { value in
-                        let raw = Int((value.location.x / slotWidth).rounded(.down))
-                        let clamped = min(max(raw, 0), count - 1)
-                        if isStart {
-                            selectionStart = min(clamped, max(selectionStart, selectionEnd))
-                        } else {
-                            selectionEnd = max(clamped, min(selectionStart, selectionEnd))
-                        }
+                        move((origin ?? index) + Int((value.translation.width / slot).rounded()))
                     }
             )
             .accessibilityElement()
             .accessibilityLabel(isStart ? "Range start" : "Range end")
-            .accessibilityValue("Frame \(index + 1) of \(count)")
+            .accessibilityValue(valueLabel(index))
             .accessibilityAdjustableAction { direction in
-                let delta = direction == .increment ? 1 : -1
-                let next = min(max(index + delta, 0), count - 1)
-                if isStart {
-                    selectionStart = min(next, max(selectionStart, selectionEnd))
-                } else {
-                    selectionEnd = max(next, min(selectionStart, selectionEnd))
-                }
+                let step = max(1, count / 100)
+                move(index + (direction == .increment ? step : -step))
             }
     }
 }

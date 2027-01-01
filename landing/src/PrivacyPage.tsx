@@ -10,7 +10,7 @@ function ApertureMark({ className = "" }: { className?: string }) {
   );
 }
 
-const LAST_UPDATED = "June 25, 2026";
+const LAST_UPDATED = "January 1, 2027";
 
 const SECTIONS: { heading: string; body: string }[] = [
   {
@@ -23,7 +23,7 @@ const SECTIONS: { heading: string; body: string }[] = [
   },
   {
     heading: "Where your images live",
-    body: "Saved images go to your Photos library (if you allow it) and to the app's own library on your phone. Deleting the app deletes that library.",
+    body: "Saved images go to your Photos library (if you allow it) and to the app's own library on your phone. Lapse also keeps a copy of the part of the clip you used, so you can edit the exposure again. You can turn that off in Settings. Deleting the app deletes all of it.",
   },
 ];
 
